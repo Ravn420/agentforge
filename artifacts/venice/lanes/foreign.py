@@ -34,7 +34,10 @@ def _messages(body: dict) -> list[dict]:
 
 
 async def chat(lease: Lease, body: dict, config: Config) -> AsyncIterator[str]:
-    from curl_cffi.requests import AsyncSession
+    try:
+        from curl_cffi.requests import AsyncSession  # type: ignore[import-not-found]
+    except ImportError:
+        AsyncSession = None  # type: ignore[assignment,misc]
 
     if not config.foreign_base_url:
         raise RuntimeError("foreign lane has no base url")
@@ -51,6 +54,33 @@ async def chat(lease: Lease, body: dict, config: Config) -> AsyncIterator[str]:
     }
     if config.foreign_api_key:
         headers["Authorization"] = f"Bearer {config.foreign_api_key}"
+
+    if AsyncSession is None:
+        import asyncio
+        from ..venice import _urllib_post_sync
+        status, _hdrs, raw = await asyncio.to_thread(_urllib_post_sync, url, payload, headers, 60, None)
+        if status >= 400:
+            raise UpstreamError(status, raw.decode("utf-8", errors="replace"))
+        for line in raw.decode("utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            payload_s = line[5:].strip()
+            if payload_s == "[DONE]":
+                return
+            try:
+                obj = json.loads(payload_s)
+            except json.JSONDecodeError:
+                continue
+            choices = obj.get("choices") or []
+            if not choices:
+                continue
+            delta = (choices[0].get("delta") or {}).get("content")
+            if delta is None:
+                delta = ((choices[0].get("message") or {}).get("content"))
+            if isinstance(delta, str) and delta:
+                yield scrub_nul(delta)
+        return
 
     async with AsyncSession(impersonate="chrome") as session:
         resp = await session.post(url, json=payload, headers=headers, timeout=60, stream=True)

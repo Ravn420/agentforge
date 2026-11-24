@@ -330,7 +330,7 @@ const LLM_PROVIDERS_CONFIG: Record<string, { id: string; name: string; icon: str
   replicate: {
     id: "replicate",
     name: "Replicate",
-    icon: "í ½í³¦",
+    icon: "ï¿½ï¿½",
     desc: "Cloud API for Llama, FLUX, DeepSeek",
     docsUrl: "https://replicate.com/account/api-tokens",
     modelCount: 25,

@@ -3,13 +3,49 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-import aiosqlite
+try:
+    import aiosqlite
+except ImportError:
+    aiosqlite = None  # type: ignore[assignment]
 
 from .config import Config
+
+
+class _StdlibAsyncConn:
+    """Async adapter over Python's built-in sqlite3 module."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    @property
+    def row_factory(self) -> Any:
+        return self._conn.row_factory
+
+    @row_factory.setter
+    def row_factory(self, value: Any) -> None:
+        self._conn.row_factory = sqlite3.Row if (aiosqlite and value is aiosqlite.Row) else value
+
+    async def execute(self, sql: str, params: Any = ()) -> sqlite3.Cursor:
+        return self._conn.execute(sql, params)
+
+    async def executescript(self, script: str) -> sqlite3.Cursor:
+        return self._conn.executescript(script)
+
+    async def execute_fetchall(self, sql: str, params: Any = ()) -> list[Any]:
+        cur = self._conn.execute(sql, params)
+        return cur.fetchall()
+
+    async def commit(self) -> None:
+        self._conn.commit()
+
+    async def close(self) -> None:
+        self._conn.close()
 
 
 SCHEMA = """
@@ -58,13 +94,18 @@ class LeaseStore:
 
     def __init__(self, db_path: Path):
         self.db_path = db_path
-        self._db: aiosqlite.Connection | None = None
+        self._db: Any = None
         self._write_lock = asyncio.Lock()
 
     async def open(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = await aiosqlite.connect(str(self.db_path))
-        self._db.row_factory = aiosqlite.Row
+        if aiosqlite is not None:
+            self._db = await aiosqlite.connect(str(self.db_path))
+            self._db.row_factory = aiosqlite.Row
+        else:
+            raw_conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+            raw_conn.row_factory = sqlite3.Row
+            self._db = _StdlibAsyncConn(raw_conn)
         await self._db.execute("PRAGMA journal_mode=WAL;")
         await self._db.execute("PRAGMA busy_timeout=5000;")
         await self._db.execute("PRAGMA synchronous=NORMAL;")
@@ -83,7 +124,7 @@ class LeaseStore:
             self._db = None
 
     @property
-    def db(self) -> aiosqlite.Connection:
+    def db(self) -> Any:
         if not self._db:
             raise RuntimeError("LeaseStore not open")
         return self._db

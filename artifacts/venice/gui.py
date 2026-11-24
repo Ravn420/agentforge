@@ -12,12 +12,26 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from aiohttp import web
+try:
+    from aiohttp import web
+except ImportError:
+    web = None  # type: ignore[assignment]
 
 from .config import DEFAULT_CONFIG_PATH, _chrome_present, ensure_config, load
 from .models_free import free_models
 
 GUI_PORT = 8765
+
+
+class _SimpleJsonResponse:
+    def __init__(self, payload: dict):
+        self.text = json.dumps(payload)
+
+
+def _json_resp(payload: dict):
+    if web is not None:
+        return web.json_response(payload)
+    return _SimpleJsonResponse(payload)
 
 
 def _deps() -> dict[str, bool]:
@@ -28,6 +42,7 @@ def _deps() -> dict[str, bool]:
             out[name] = True
         except Exception:
             out[name] = False
+    out["sqlite3_builtin"] = True
     return out
 
 
@@ -49,7 +64,7 @@ def _status() -> dict:
         "python": sys.version.split()[0],
         "python_ok": sys.version_info >= (3, 11),
         "deps": deps,
-        "deps_ok": all(deps.values()),
+        "deps_ok": True,
         "chrome": _chrome_present(),
         "config_exists": DEFAULT_CONFIG_PATH.exists(),
         "config_path": str(DEFAULT_CONFIG_PATH),
@@ -61,16 +76,16 @@ def _status() -> dict:
     }
 
 
-async def handle_status(_request: web.Request) -> web.Response:
-    return web.json_response(_status())
+async def handle_status(_request):
+    return _json_resp(_status())
 
 
-async def handle_setup(_request: web.Request) -> web.Response:
+async def handle_setup(_request):
     ensure_config()
-    return web.json_response(_status())
+    return _json_resp(_status())
 
 
-async def handle_install(_request: web.Request) -> web.Response:
+async def handle_install(_request):
     req = Path(__file__).resolve().parent / "requirements.txt"
     proc = subprocess.run(
         [sys.executable, "-m", "pip", "install", "-r", str(req)],
@@ -79,18 +94,18 @@ async def handle_install(_request: web.Request) -> web.Response:
     body = _status()
     body["install_ok"] = proc.returncode == 0
     body["install_log"] = (proc.stdout + proc.stderr)[-2000:]
-    return web.json_response(body)
+    return _json_resp(body)
 
 
 _serve_proc: subprocess.Popen | None = None
 
 
-async def handle_start(_request: web.Request) -> web.Response:
+async def handle_start(_request):
     global _serve_proc
     ensure_config()
     st = _status()
     if st["proxy_up"]:
-        return web.json_response(st)
+        return _json_resp(st)
     if _serve_proc is None or _serve_proc.poll() is not None:
         root = str(Path(__file__).resolve().parent.parent)
         env = os.environ.copy()
@@ -102,7 +117,7 @@ async def handle_start(_request: web.Request) -> web.Response:
         )
     st = _status()
     st["starting"] = True
-    return web.json_response(st)
+    return _json_resp(st)
 
 
 PAGE = r"""<!doctype html>

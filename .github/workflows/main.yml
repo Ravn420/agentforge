@@ -1,0 +1,116 @@
+name: AgentForge CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Lint Firestore security rules & TypeScript typecheck
+        run: npm run lint
+
+      - name: Verify Firestore security rules test specification
+        run: node --experimental-strip-types firestore.rules.test.ts
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Smoke test production server
+        env:
+          NODE_ENV: production
+          PORT: "3000"
+          DISABLE_HMR: "true"
+        run: |
+          npm run start > /tmp/agentforge-ci.log 2>&1 &
+          SERVER_PID=$!
+          trap 'pkill -P $SERVER_PID 2>/dev/null || true; kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health > /dev/null; then
+              echo "Health check passed"
+              curl -sf http://127.0.0.1:3000/ | grep -q "AgentForge"
+              echo "Frontend HTML check passed"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "Server failed to become healthy"
+          cat /tmp/agentforge-ci.log
+          exit 1
+
+      - name: Upload built frontend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentforge-dist
+          path: af/dist
+          retention-days: 7
+
+  deploy:
+    name: Deploy Firestore Rules & App
+    needs: test
+    runs-on: ubuntu-latest
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download built frontend artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: agentforge-dist
+          path: af/dist
+
+      - name: Deploy Firestore security rules
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' || secrets.FIREBASE_TOKEN != '' }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: |
+          PROJECT_ID="${FIREBASE_PROJECT_ID:-$(node -e "console.log(require('./firebase-applet-config.json').projectId)")}"
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "$FIREBASE_SERVICE_ACCOUNT" > /tmp/firebase-sa.json
+            GOOGLE_APPLICATION_CREDENTIALS=/tmp/firebase-sa.json npx --yes firebase-tools deploy --only firestore:rules --project "$PROJECT_ID" --non-interactive
+            rm -f /tmp/firebase-sa.json
+          else
+            npx --yes firebase-tools deploy --only firestore:rules --project "$PROJECT_ID" --token "$FIREBASE_TOKEN" --non-interactive
+          fi
+
+      - name: Deploy application to Vercel
+        if: ${{ secrets.VERCEL_TOKEN != '' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: npx --yes vercel deploy --prod --yes --token "$VERCEL_TOKEN"

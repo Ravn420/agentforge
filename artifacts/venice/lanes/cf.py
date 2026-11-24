@@ -32,7 +32,10 @@ def worker_url(lease: Lease, config: Config) -> str:
 
 async def chat(lease: Lease, body: dict, config: Config) -> AsyncIterator[str]:
     """POST the OpenAI-shaped body to the worker and yield content deltas."""
-    from curl_cffi.requests import AsyncSession
+    try:
+        from curl_cffi.requests import AsyncSession  # type: ignore[import-not-found]
+    except ImportError:
+        AsyncSession = None  # type: ignore[assignment,misc]
 
     url = worker_url(lease, config)
     headers = {
@@ -40,6 +43,30 @@ async def chat(lease: Lease, body: dict, config: Config) -> AsyncIterator[str]:
         "Content-Type": "application/json",
         "Accept": "text/event-stream",
     }
+    if AsyncSession is None:
+        import asyncio
+        from ..venice import UpstreamError, _urllib_post_sync
+        status, _hdrs, raw = await asyncio.to_thread(_urllib_post_sync, url, body, headers, 60, None)
+        if status >= 400:
+            raise UpstreamError(status, raw.decode("utf-8", errors="replace"))
+        for line in raw.decode("utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                return
+            try:
+                obj = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            choices = obj.get("choices") or []
+            if choices:
+                delta = (choices[0].get("delta") or {}).get("content")
+                if isinstance(delta, str) and delta:
+                    yield delta
+        return
+
     async with AsyncSession(impersonate="chrome") as session:
         resp = await session.post(url, json=body, headers=headers, timeout=60, stream=True)
         if resp.status_code >= 400:

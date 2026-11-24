@@ -60,7 +60,7 @@ export const AndroidReforgeView: React.FC<AndroidReforgeViewProps> = ({
   const [apkName, setApkName] = useState(initialApkName);
   const [appMode, setAppMode] = useState<"setup" | "workbench">("workbench");
   const [activeTab, setActiveTab] = useState<WorkbenchTab>("dashboard");
-  const [selectedReforgeModel, setSelectedReforgeModel] = useState<string>(selectedModel || "gemini-2.5-flash");
+  const [selectedReforgeModel, setSelectedReforgeModel] = useState<string>(selectedModel || "gemini-4-hydrogen");
 
   // Progress Bar States for Upload & Local Workspace File Selection
   const [isUploading, setIsUploading] = useState(false);
@@ -674,9 +674,8 @@ export const AndroidReforgeView: React.FC<AndroidReforgeViewProps> = ({
             onChange={(e) => setSelectedReforgeModel(e.target.value)}
             className="bg-transparent text-xs font-semibold text-blue-700 outline-none cursor-pointer"
           >
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-            <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
-            <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+            <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Flash)</option>
+            <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
           </select>
         </div>
 

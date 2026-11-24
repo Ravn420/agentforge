@@ -23,10 +23,11 @@ async function runCheck(bin: string, args: string[], timeout = 180000): Promise<
 
 function veniceComplete(prompt: string, purpose = "model"): Promise<{ text: string; model: string }> {
   const started = Date.now();
+  const artifactsRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "artifacts");
   return new Promise((resolve, reject) => {
     const child = spawn("python3", ["-m", "venice.bridge", "complete"], {
-      env: { ...process.env, PYTHONPATH: "/workspace/artifacts" },
-      cwd: "/workspace/artifacts",
+      env: { ...process.env, PYTHONPATH: artifactsRoot },
+      cwd: artifactsRoot,
     });
     let out = "";
     let err = "";
@@ -631,6 +632,10 @@ export async function startSelfImprovementMission(ai?: GoogleGenAI | null, reque
   return job;
 }
 
+function isCancelled(job: SelfImprovementJob): boolean {
+  return job.status === "cancelled";
+}
+
 async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: GoogleGenAI | null, _brainstormRoundsCount = 3, userPrompt?: string) {
   activeTrace = { calls: [] };
   const startedAt = Date.now();
@@ -665,6 +670,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
         "Excerpt:",
         target.excerpt,
       ].join("\n"), "analysis");
+      analysis = parseAnalysis(analysisReply.text);
       if (!analysis) proposalNote = "Venice did not return an analysis, so no patch was written.";
       else {
         job.logs.push({
@@ -709,7 +715,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
           ideas: ideas.map((idea) => ({ title: idea.title, desc: idea.approach, by: ["Venice"], impact: idea.risk || "risk not stated" })),
         });
         job.logs.push({ time: Date.now(), stage: "brainstorm_1", agent: "Venice", message: `Returned ${ideas.length} approaches.`, type: "brainstorm" });
-        if (job.status !== "cancelled") {
+        if (!isCancelled(job)) {
           job.currentStage = "brainstorm_2";
           job.currentMessage = "Asking Venice which approach is best.";
           job.progressPercent = 34;
@@ -882,6 +888,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
     securityScore: null,
     edgeCasesChecked: [],
     verdict: "No critic model was called.",
+    reviewers: [],
   };
 
   const tscBin = path.join(process.cwd(), "node_modules", ".bin", "tsc");
@@ -889,7 +896,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
   const viteBin = path.join(process.cwd(), "node_modules", ".bin", "vite");
   const outDir = path.join(process.cwd(), "data", "self_improvement", "check-build");
   const checks: Array<{ check: string; ok: boolean; details: string; skipped?: boolean }> = [];
-  if (job.status === "cancelled") {
+  if (isCancelled(job)) {
     restore();
     saveJobToDisk(job);
     rememberRun({ id: job.id, request, file: "rel" in target ? target.rel : null, approach: chosen?.title || null, outcome: "cancelled", archetype: "cancelled", checks: [], startedAt });
@@ -931,7 +938,8 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
     job.progressPercent = 82;
     const bundle = await runCheck(esbuildBin, ["src/main.tsx", "--bundle", "--format=esm", "--packages=external", `--outfile=${path.join(outDir, "ui.js")}`]);
     const build = await runCheck(viteBin, ["build", "--outDir", path.join(outDir, "vite"), "--emptyOutDir"]);
-    const health = await runCheck("curl", ["-sf", "--max-time", "5", "http://127.0.0.1:8080/api/health"], 8000);
+    const port = Number(process.env.PORT || 3000);
+    const health = await runCheck("curl", ["-sf", "--max-time", "5", `http://127.0.0.1:${port}/api/health`], 8000);
     checks.push(
       { check: "Bundle (`esbuild src/main.tsx`)", ...bundle },
       { check: "Vite build", ...build },
@@ -970,7 +978,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
   reviewers.push(await askCritic("venice/deepseek-v4-1-flash-free", async () => (await veniceComplete(criticPrompt, "critic")).text));
   if (ai) {
     reviewers.push(await askCritic("gemini", async () => {
-      const models = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.1-flash-lite"];
+      const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
       let last = "Gemini returned no text.";
       for (const model of models) {
         try {
@@ -1005,7 +1013,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
         : reviewers.map((r) => `${r.model}: ${r.verdict}`).join("; "),
     reviewers,
   };
-  if (patch?.kept && criticStatus === "approved" && failed.length === 0 && job.status !== "cancelled") {
+  if (patch?.kept && criticStatus === "approved" && failed.length === 0 && !isCancelled(job)) {
     commit = true;
     fs.writeFileSync(path.join(DATA_DIR, `kept-${job.id}.json`), JSON.stringify({ full: patch.full, rel: patch.rel, original: patch.original }));
     if (fs.existsSync(PENDING_PATCH)) fs.unlinkSync(PENDING_PATCH);
@@ -1017,7 +1025,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
       time: Date.now(),
       stage: "verify",
       agent: "Probe 🧪",
-      message: job.status === "cancelled" ? "Cancelled. The patch was reverted." : "The patch was not approved. It was reverted.",
+      message: isCancelled(job) ? "Cancelled. The patch was reverted." : "The patch was not approved. It was reverted.",
       type: "verify",
     });
   }
@@ -1070,7 +1078,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
     type: "info",
   });
 
-  if (job.status !== "cancelled") {
+  if (!isCancelled(job)) {
     job.currentStage = "completed";
     job.progressPercent = 100;
     job.status = "done";
@@ -1094,7 +1102,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
   }
 
   saveJobToDisk(job);
-  const outcome = job.status === "cancelled" ? "cancelled" : patch?.kept ? "kept" : patch ? "reverted" : "no_patch";
+  const outcome = isCancelled(job) ? "cancelled" : patch?.kept ? "kept" : patch ? "reverted" : "no_patch";
   const archetype = archetypeOf(proposalNote, checks, outcome);
   rememberRun({
     id: job.id,

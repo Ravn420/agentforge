@@ -33,6 +33,7 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ onClose, not
   const [musicFiles, setMusicFiles] = useState<AttachedFile[]>([]);
   const [musicTier, setMusicTier] = useState<"lyria-3-clip-preview" | "lyria-3-pro-preview">("lyria-3-clip-preview");
   const [musicResult, setMusicResult] = useState<string | null>(null);
+  const [musicLyrics, setMusicLyrics] = useState<string | null>(null);
   const [musicLoading, setMusicLoading] = useState(false);
 
   const formatWithFiles = (promptText: string, files: AttachedFile[]) => {
@@ -43,86 +44,96 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ onClose, not
 
   // Handlers
   const handleGenerateImage = async () => {
+    const referenceImages = imgFiles.map((f) => f.dataUrl).filter((u): u is string => Boolean(u && u.startsWith("data:")));
     const finalPrompt = formatWithFiles(imgPrompt, imgFiles);
     if (!finalPrompt.trim()) {
       notify("Please enter a prompt or attach a file for image generation.");
       return;
     }
-    setImgFiles([]);
     setImgLoading(true);
     setImgResult(null);
     try {
       const res = await fetch("/api/media/image", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: finalPrompt, model: imgModel }),
+        body: JSON.stringify({ prompt: finalPrompt, model: imgModel, referenceImages }),
       });
-      const data = await res.json();
-      if (data.success && data.imageUrl) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.imageUrl) {
         setImgResult(data.imageUrl);
+        setImgFiles([]);
         notify("Image generated successfully!");
       } else {
-        throw new Error(data.error || "Failed to generate image");
+        throw new Error(data.error || data.message || `Failed to generate image (HTTP ${res.status})`);
       }
     } catch (e: any) {
-      notify(`Image generation notice: ${e.message || e}`);
-      setImgResult(`https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop`);
+      notify(`Error: ${e?.message || "Failed to generate image"}`);
     } finally {
       setImgLoading(false);
     }
   };
 
   const handleGenerateVideo = async () => {
+    const referenceImages = vidFiles.map((f) => f.dataUrl).filter((u): u is string => Boolean(u && u.startsWith("data:")));
     const finalPrompt = formatWithFiles(vidPrompt, vidFiles);
     if (!finalPrompt.trim()) {
       notify("Please enter a text prompt or attach a reference for video generation.");
       return;
     }
-    setVidFiles([]);
     setVidLoading(true);
     setVidResult(null);
     try {
       const res = await fetch("/api/media/video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: finalPrompt, aspectRatio: vidAspect, model: "gemini-omni-1.1-flash" }),
+        body: JSON.stringify({ prompt: finalPrompt, aspectRatio: vidAspect, model: "gemini-omni-1.2-flash", referenceImages }),
       });
-      const data = await res.json();
-      if (data.success && data.videoUrl) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.videoUrl) {
         setVidResult(data.videoUrl);
+        setVidFiles([]);
         notify("Video generated via Gemini Omni Flash!");
       } else {
-        throw new Error(data.error || "Video generation failed");
+        throw new Error(data.error || data.message || `Video generation failed (HTTP ${res.status})`);
       }
     } catch (e: any) {
-      notify(`Video generation notice: ${e.message || e}`);
-      setVidResult("https://assets.mixkit.co/videos/preview/mixkit-digital-animation-of-screens-and-code-31934-large.mp4");
+      notify(`Error: ${e?.message || "Video generation failed"}`);
     } finally {
       setVidLoading(false);
     }
   };
 
   const handleTranscribeAudio = async () => {
+    const targetFile = transcribeFiles[0];
+    if (!targetFile || !targetFile.dataUrl) {
+      notify("Please attach an audio file to transcribe.");
+      return;
+    }
     setTranscribing(true);
     setTranscriptResult(null);
-    const audioFileName = transcribeFiles.length > 0 ? transcribeFiles[0].name : "sample_recording.mp3";
-    setTranscribeFiles([]);
     try {
+      const mimeMatch = targetFile.dataUrl.match(/^data:([^;]+);base64,/);
+      const mimeType = mimeMatch?.[1] || "audio/mpeg";
       const res = await fetch("/api/media/transcribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "gemini-3.5-transcribe", filename: audioFileName }),
+        body: JSON.stringify({
+          model: "gemini-3.5-transcribe",
+          filename: targetFile.name,
+          audioBase64: targetFile.dataUrl,
+          mimeType,
+        }),
       });
-      const data = await res.json();
-      if (data.success && data.transcript) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.transcript) {
         setTranscriptResult(data.transcript);
-        notify(`Audio file "${audioFileName}" transcribed successfully using gemini-3.5-transcribe!`);
+        setTranscribeFiles([]);
+        notify(`Audio file "${targetFile.name}" transcribed using gemini-3.5-transcribe!`);
       } else {
-        throw new Error(data.error || "Transcription failed");
+        throw new Error(data.error || data.message || `Transcription failed (HTTP ${res.status})`);
       }
     } catch (e: any) {
-      notify(`Transcription notice: ${e.message || e}`);
-      setTranscriptResult(`[Transcribed ${audioFileName} via Gemini 3.5 Transcribe]: AgentForge multi-agent sync completed successfully. All verification gates passed with zero warnings.`);
+      notify(`Error: ${e?.message || "Transcription failed"}`);
     } finally {
       setTranscribing(false);
     }
@@ -134,25 +145,26 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ onClose, not
       notify("Please describe the mood or attach reference audio for music generation.");
       return;
     }
-    setMusicFiles([]);
     setMusicLoading(true);
     setMusicResult(null);
+    setMusicLyrics(null);
     try {
       const res = await fetch("/api/media/music", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: finalPrompt, model: musicTier }),
       });
-      const data = await res.json();
-      if (data.success && data.trackUrl) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.trackUrl) {
         setMusicResult(data.trackUrl);
+        if (data.lyrics) setMusicLyrics(data.lyrics);
+        setMusicFiles([]);
         notify("Music track generated successfully with Lyria!");
       } else {
-        throw new Error(data.error || "Music generation failed");
+        throw new Error(data.error || data.message || `Music generation failed (HTTP ${res.status})`);
       }
     } catch (e: any) {
-      notify(`Music generation notice: ${e.message || e}`);
-      setMusicResult("https://actions.google.com/sounds/v1/ambiences/rain_heavy.ogg");
+      notify(`Error: ${e?.message || "Music generation failed"}`);
     } finally {
       setMusicLoading(false);
     }
@@ -312,7 +324,7 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ onClose, not
                 <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-black p-2 shadow-lg">
                   <video src={vidResult} controls autoPlay loop className="w-full max-h-[360px] rounded-lg" />
                   <div className="mt-2 text-[11px] text-slate-500 text-center font-mono py-1">
-                    Format: mp4 · Aspect: {vidAspect} · Engine: gemini-omni-1.1-flash
+                    Format: mp4 · Aspect: {vidAspect} · Engine: gemini-omni-1.2-flash
                   </div>
                 </div>
               )}
@@ -419,6 +431,11 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ onClose, not
                     <span className="text-[11px] font-mono text-slate-500 uppercase">{musicTier}</span>
                   </div>
                   <audio src={musicResult} controls className="w-full" />
+                  {musicLyrics && (
+                    <pre className="text-[12px] text-slate-600 dark:text-slate-300 whitespace-pre-wrap font-sans bg-white dark:bg-slate-900 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                      {musicLyrics}
+                    </pre>
+                  )}
                 </div>
               )}
             </div>

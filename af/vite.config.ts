@@ -1,8 +1,11 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { fileURLToPath } from 'url';
+import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   return {
@@ -41,7 +44,47 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(configDir, '.'),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-firebase-firestore',
+                test: /[\\/]node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)/,
+                priority: 28,
+              },
+              {
+                name: 'vendor-firebase',
+                test: /[\\/]node_modules[\\/](firebase|@firebase)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-d3',
+                test: /[\\/]node_modules[\\/]d3(-|[\\/])/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-motion',
+                test: /[\\/]node_modules[\\/]motion[\\/]/,
+                priority: 15,
+              },
+              {
+                name: 'vendor-lucide',
+                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+                priority: 10,
+              },
+            ],
+          },
+        },
       },
     },
     server: {
@@ -50,6 +93,10 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      allowedHosts: true,
+      fs: {
+        allow: [path.resolve(configDir, '..')],
+      },
     },
   };
 });

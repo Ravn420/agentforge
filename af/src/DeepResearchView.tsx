@@ -103,14 +103,9 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
       const generated = await api.generateResearchPlan(q);
       setPlan(generated);
       notify("Research plan drafted! Inspect or customize the steps below.");
-    } catch (e) {
-      notify("Failed to generate plan. Using default structure.");
-      setPlan([
-        `Scope definitions and core taxonomy for: ${q}`,
-        "Survey current landscape, key benchmark data, and leading approaches",
-        "Compare performance, tradeoffs, failure modes, and costs",
-        "Synthesize actionable insights with verified citations",
-      ]);
+    } catch (e: any) {
+      setPlan([]);
+      notify(`Failed to draft research plan: ${e?.message || "Upstream AI unavailable"}`);
     } finally {
       setIsPlanning(false);
     }
@@ -178,10 +173,17 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
           if (data.current_round !== undefined) setCurrentRound(data.current_round);
           if (data.progress?.message) setStageMessage(data.progress.message);
 
-          if (data.status === "done" || data.status === "cancelled" || data.status === "error") {
+          if (data.status === "done") {
             clearInterval(pollingTimerRef.current);
             pollingTimerRef.current = null;
             loadCompletedResult(jobId);
+          } else if (data.status === "error" || data.status === "cancelled") {
+            clearInterval(pollingTimerRef.current);
+            pollingTimerRef.current = null;
+            setJobStatus(data.status);
+            if (data.status === "error") {
+              notify(data.progress?.message || "Deep research failed.");
+            }
           }
         }
       } catch (e) {
@@ -212,7 +214,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
           ]);
         }
 
-        if (data.status === "done" || data.final) {
+        if (data.status === "done") {
           es.close();
           eventSourceRef.current = null;
           if (pollingTimerRef.current) {
@@ -220,6 +222,16 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
             pollingTimerRef.current = null;
           }
           loadCompletedResult(jobId);
+        } else if (data.status === "error" || data.status === "cancelled" || data.final) {
+          es.close();
+          eventSourceRef.current = null;
+          if (pollingTimerRef.current) {
+            clearInterval(pollingTimerRef.current);
+            pollingTimerRef.current = null;
+          }
+          if (data.status === "error") {
+            notify(data.message || "Deep research failed.");
+          }
         }
       } catch (e) {
         console.warn("SSE parse error:", e);
@@ -242,7 +254,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
         setReportMarkdown(data.result || "");
         setSources(data.sources || []);
         setFindings(data.findings || data.raw_findings || []);
-        setReportStats(data.stats || { duration_seconds: 14, rounds_executed: depthRounds, sources_scanned: (data.sources || []).length });
+        setReportStats(data.stats || null);
         setJobStatus("done");
         setProgressPercent(100);
         notify("🎉 Deep Research finished! Executive report and evidence generated.");
@@ -318,10 +330,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
     notify("Markdown report downloaded.");
   };
 
-  const handleDownloadHtml = () => {
-    if (!activeJobId) return;
-    window.open(`/api/research/report/${activeJobId}`, "_blank");
-  };
+  const reportHtmlUrl = activeJobId ? `/api/research/report/${activeJobId}` : "#";
 
   const CATEGORIES = [
     { id: "general", label: "General", icon: "" },
@@ -531,7 +540,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                   <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-slate-500">
                     <button onClick={() => setShowFullscreenReport(true)} className="hover:text-slate-900 cursor-pointer">Full screen</button>
                     <button onClick={handleDownloadMarkdown} className="hover:text-slate-900 cursor-pointer">Download</button>
-                    <button onClick={handleDownloadHtml} className="hover:text-slate-900 cursor-pointer">HTML</button>
+                    <a href={reportHtmlUrl} target="_blank" rel="noopener noreferrer" className="hover:text-slate-900 cursor-pointer">HTML</a>
                     {onSendToBrainstorm && (
                       <button onClick={() => onSendToBrainstorm(query)} className="hover:text-slate-900 cursor-pointer">Brainstorm</button>
                     )}
@@ -686,12 +695,14 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                 {query || "Report"}
               </span>
               <div className="flex items-center gap-2">
-                <button
-                  onClick={() => window.open(`/api/research/report/${activeJobId}`, "_blank")}
+                <a
+                  href={reportHtmlUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="px-2.5 py-1 text-[12px] rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
                 >
                   Open in a new window
-                </button>
+                </a>
                 <button
                   onClick={() => setShowFullscreenReport(false)}
                   className="px-2.5 py-1 text-[12px] rounded-lg bg-slate-900 text-white"

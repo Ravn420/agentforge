@@ -104,7 +104,7 @@ const INITIAL_MISSION_HISTORY: MissionRecord[] = [
     status: "completed",
     agentCount: 6,
     agents: ["iris", "scout", "tracer", "verify", "synth", "scribe"],
-    modelUsed: "gemini-3.8-flash",
+    modelUsed: "gemini-4-hydrogen",
     selfHealedCount: 0,
     deliverableSnippet: "Synthesized 18 academic preprints detailing orthogonal activation steering and direction ablation.",
   },

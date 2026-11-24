@@ -31,7 +31,7 @@ try:
     _HAS_EMBED = True
 except ImportError:
     _HAS_EMBED = False
-    log.warning("sentence-transformers not available; semantic cache disabled")
+    log.debug("sentence-transformers not available; semantic cache disabled")
 
 
 def normalize(text: str) -> str:

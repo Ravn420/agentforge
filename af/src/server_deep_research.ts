@@ -196,23 +196,6 @@ function broadcastJobProgress(jobId: string, eventData: any) {
   }
 }
 
-// Generate realistic domain from title/query
-function getSampleDomain(i: number, provider: string): string {
-  const config = getResearchConfig();
-  const allowlist = config.domainAllowlist && config.domainAllowlist.length > 0 ? config.domainAllowlist : [];
-  const blocklist = new Set((config.domainBlocklist || []).map((d) => d.toLowerCase()));
-
-  const defaultDomains = [
-    "arxiv.org", "github.com", "nature.com", "technologyreview.com",
-    "ieee.org", "reuters.com", "bloomberg.com", "huggingface.co",
-    "theverge.com", "techcrunch.com", "semanticscholar.org", "docs.kernel.org"
-  ];
-
-  const candidatePool = [...allowlist, ...defaultDomains].filter((d) => !blocklist.has(d.toLowerCase()));
-  if (candidatePool.length === 0) return "research-source.org";
-  return candidatePool[i % candidatePool.length];
-}
-
 // Generate an editorial HTML report matching deep_research/visual_report.py
 export function generateVisualReportHtml(job: ResearchJob): string {
   const title = job.query || "Deep Research Report";
@@ -253,19 +236,22 @@ export function generateVisualReportHtml(job: ResearchJob): string {
           <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="font-medium text-sm text-slate-900 dark:text-slate-100 hover:text-sky-600 dark:hover:text-sky-400 truncate flex-1">
             ${escapeHtml(s.title || s.url)}
           </a>
-          <span class="text-[11px] font-semibold px-2 py-0.5 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-            ${s.relevance || 92}% match
-          </span>
+          ${typeof s.relevance === "number" ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">${s.relevance}% match</span>` : ""}
         </div>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">${escapeHtml(s.snippet || s.summary || "Verified primary reference source.")}</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">${escapeHtml(s.snippet || s.summary || "Grounded Google Search reference.")}</p>
         <div class="flex items-center gap-3 mt-2 text-[11px] text-slate-400">
-          <span>🌐 ${escapeHtml(s.domain || "trusted-domain.org")}</span>
+          <span>🌐 ${escapeHtml(s.domain || "web")}</span>
           <span>•</span>
-          <span>Verified claim anchor</span>
+          <span>Grounded source</span>
         </div>
       </div>
     </div>
   `).join("");
+
+  const totalFindings = job.findings.length;
+  const groundedFindings = job.findings.filter((f) => Boolean(f.source_url)).length;
+  const corroborationPct = totalFindings > 0 ? Math.round((groundedFindings / totalFindings) * 100) : (job.sources.length > 0 ? 100 : 0);
+  const corroborationLabel = totalFindings > 0 || job.sources.length > 0 ? `${corroborationPct}%` : "N/A";
 
   // Evidence matrix
   const findingsHtml = job.findings.map((f, idx) => `
@@ -390,10 +376,10 @@ export function generateVisualReportHtml(job: ResearchJob): string {
           <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Confidence Metric</h4>
           <div class="flex items-center justify-between text-xs font-semibold mb-1">
             <span>Evidence Corroboration</span>
-            <span class="text-emerald-500">96.4%</span>
+            <span class="text-emerald-500">${corroborationLabel}</span>
           </div>
           <div class="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-xl overflow-hidden">
-            <div class="bg-emerald-500 h-full rounded-xl" style="width: 96.4%"></div>
+            <div class="bg-emerald-500 h-full rounded-xl" style="width: ${corroborationPct}%"></div>
           </div>
         </div>
       </div>
@@ -544,10 +530,8 @@ export async function startDeepResearch(params: {
 }
 
 const CANDIDATE_RESEARCH_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-flash-latest",
+  "gemini-4-hydrogen",
   "gemini-3.1-flash-lite",
-  "gemini-4-argon",
 ];
 
 interface GeminiCallResult {
@@ -574,7 +558,7 @@ async function callGeminiWithAutoSwitch(
         });
       }
 
-      // 6-second timeout per call to prevent getting stuck
+      // 25-second timeout per call
       const apiCall = ai.models.generateContent({
         model: modelName,
         contents: prompt,
@@ -583,7 +567,7 @@ async function callGeminiWithAutoSwitch(
 
       let timeoutId: any;
       const timeoutPromise = new Promise<null>((resolve) => {
-        timeoutId = setTimeout(() => resolve(null), 6000);
+        timeoutId = setTimeout(() => resolve(null), 25000);
       });
 
       const response = await Promise.race([apiCall, timeoutPromise]);
@@ -627,6 +611,17 @@ async function executeResearchLoop(job: ResearchJob, ai?: GoogleGenAI | null) {
   const startTime = Date.now();
   const q = job.query.trim();
 
+  if (!ai) {
+    const errorMsg = "GEMINI_API_KEY is not configured on the server. Deep Research requires a live Gemini API key.";
+    job.status = "error";
+    job.progress.stage = "done";
+    job.progress.percent = 0;
+    job.progress.message = errorMsg;
+    job.activity_log.push({ time: Date.now(), type: "error", message: errorMsg });
+    broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg });
+    return;
+  }
+
   // STAGE 1: Planning & Sub-question decomposition (Iris 🎯 Query Architect)
   job.status = "running";
   job.progress.stage = "planning";
@@ -636,96 +631,136 @@ async function executeResearchLoop(job: ResearchJob, ai?: GoogleGenAI | null) {
   broadcastJobProgress(job.id, { ...job.progress, status: "running" });
 
   let subQuestions: string[] = [];
-  if (ai) {
-    const planPrompt = `You are Iris 🎯, Query Architect for the Deep Research engine.
+  const planPrompt = `You are Iris 🎯, Query Architect for the Deep Research engine.
 Decompose this research inquiry into 4 to 5 sharp, answerable, non-overlapping sub-questions:
 "${q}"
 Output ONLY a JSON array of strings. No markdown formatting outside the array.`;
 
-    const planResult = await callGeminiWithAutoSwitch(ai, planPrompt, false, job);
-    if (planResult && planResult.text) {
-      const match = planResult.text.match(/\[[\s\S]*\]/);
-      if (match) {
-        try {
-          subQuestions = JSON.parse(match[0]);
-        } catch (e) {}
-      }
+  const planResult = await callGeminiWithAutoSwitch(ai, planPrompt, false, job);
+  if (planResult && planResult.text) {
+    const match = planResult.text.match(/\[[\s\S]*\]/);
+    if (match) {
+      try {
+        const parsed = JSON.parse(match[0]);
+        if (Array.isArray(parsed)) {
+          subQuestions = parsed.map((s) => String(s || "").trim()).filter(Boolean);
+        }
+      } catch {}
     }
   }
 
   if (!subQuestions || subQuestions.length === 0) {
-    subQuestions = [
-      `Fundamental state-of-the-art benchmarks and technical architecture for: ${q}`,
-      `Key operational tradeoffs, cost profiles, and scalability ceilings`,
-      `Contrarian perspectives, failure modes, and unresolved industry debates`,
-      `Verified real-world deployment data, security posture, and 2026-2027 outlook`,
-    ];
+    const errorMsg = "Iris 🎯 failed to decompose the inquiry via Gemini API. No research plan was produced.";
+    job.status = "error";
+    job.progress.stage = "done";
+    job.progress.message = errorMsg;
+    job.activity_log.push({ time: Date.now(), type: "error", message: errorMsg });
+    broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg });
+    return;
   }
 
   job.sub_questions = subQuestions;
   job.progress.sub_questions = subQuestions;
   job.activity_log.push({ time: Date.now(), type: "plan", message: `Iris 🎯: Formulated ${subQuestions.length} investigative sub-questions` });
 
-  // STAGE 2: Multi-Round Iterative Search & Web Extraction (Radar 📡, Digger 📖, Prism 💠)
+  // STAGE 2: Multi-Round Iterative Live Search Grounding (Radar 📡, Digger 📖, Clash ⚡ & Verify ✅)
   const totalRounds = job.max_rounds;
   const collectedSources: ResearchSource[] = [];
+  const seenUrls = new Set<string>();
   const collectedFindings: ResearchFinding[] = [];
+  const roundSummaries: string[] = [];
 
   for (let r = 1; r <= totalRounds; r++) {
+    if ((job.status as string) === "cancelled") return;
     job.current_round = r;
     job.stats.rounds_executed = r;
     const subQ = subQuestions[(r - 1) % subQuestions.length];
 
-    // 2a. Provider Scout Routing (Radar 📡)
     job.progress.stage = "searching";
     job.progress.round = r;
     job.progress.percent = Math.round(15 + ((r - 0.5) / totalRounds) * 60);
     job.progress.current_query = subQ;
-    job.progress.message = `Round ${r}/${totalRounds}: Radar 📡 (Provider Scout) fanning out queries on "${subQ.slice(0, 35)}..."`;
+    job.progress.message = `Round ${r}/${totalRounds}: Searching live Google sources for "${subQ.slice(0, 48)}..."`;
     job.queries.push(subQ);
     job.stats.queries_executed++;
 
     job.activity_log.push({
       time: Date.now(),
       type: "search",
-      message: `Radar 📡: Fanned out query ${r}/${totalRounds} across ${job.search_provider}`,
+      message: `Radar 📡: Executing grounded search ${r}/${totalRounds} for "${subQ.slice(0, 60)}"`,
     });
     broadcastJobProgress(job.id, { ...job.progress, status: "running" });
 
-    await new Promise((res) => setTimeout(res, Math.max(250, 600 - totalRounds * 15)));
+    const roundPrompt = `Research this specific sub-question thoroughly using live web search:
+Main Inquiry: "${q}"
+Sub-question #${r}: "${subQ}"
 
-    // 2b. Deep Reading & Extraction — honest: no live fetch of allowlisted domains
-    job.progress.stage = "reading";
-    job.progress.message = `Round ${r}/${totalRounds}: No live page fetches were performed. Sources are not claimed from allowlist.`;
+Provide concise, factual findings with specific numbers, dates, or technical details, and list the key verifiable claims.`;
 
-    job.activity_log.push({
-      time: Date.now(),
-      type: "read",
-      message: `Digger: Live fetch skipped — allowlisted domains were not retrieved.`,
-    });
+    const roundRes = await callGeminiWithAutoSwitch(ai, roundPrompt, true, job);
+    if ((job.status as string) === "cancelled") return;
 
-    // Do not invent URLs or claim crawled sources. Leave sources empty for this round.
+    const roundSources: ResearchSource[] = [];
+    if (roundRes?.groundingChunks && roundRes.groundingChunks.length > 0) {
+      roundRes.groundingChunks.forEach((chunk: any, cIdx: number) => {
+        const uri = chunk?.web?.uri;
+        if (!uri) return;
+        const title = chunk?.web?.title || uri;
+        let domain = "web";
+        try {
+          domain = new URL(uri).hostname.replace(/^www\./, "");
+        } catch {}
+        const src: ResearchSource = {
+          title,
+          url: uri,
+          domain,
+          snippet: `Live Google Search grounding result from Round ${r} for "${subQ.slice(0, 60)}"`,
+        };
+        roundSources.push(src);
+        if (!seenUrls.has(uri)) {
+          seenUrls.add(uri);
+          collectedSources.push(src);
+        }
+      });
+    }
 
-    // 2c. Evidence Analysis & Contradiction Detection (Clash ⚡ & Verify ✅)
-    job.progress.stage = "analyzing";
-    job.progress.message = `Round ${r}/${totalRounds}: Clash ⚡ & Verify ✅ cross-validating claims and evidence integrity...`;
+    job.sources = collectedSources;
+    job.stats.sources_scanned = collectedSources.length;
+    job.progress.sources_count = collectedSources.length;
 
-    const findingTypes: Array<"verified" | "contrasting" | "statistic" | "emerging"> = ["verified", "statistic", "contrasting", "emerging"];
-    const currentFindingType = findingTypes[(r - 1) % findingTypes.length];
+    if (roundRes && roundRes.text) {
+      roundSummaries.push(`### Round ${r}: ${subQ}\n${roundRes.text}`);
+      const primarySrc = roundSources[0];
+      const findingTypes: Array<"verified" | "contrasting" | "statistic" | "emerging"> = ["verified", "statistic", "contrasting", "emerging"];
+      collectedFindings.push({
+        topic: subQ.slice(0, 48),
+        claim: roundRes.text.replace(/\s+/g, " ").trim().slice(0, 260),
+        confidence: primarySrc ? 0.9 : 0.65,
+        source_title: primarySrc?.title || "Gemini Grounded Search",
+        source_url: primarySrc?.url || "",
+        type: findingTypes[(r - 1) % findingTypes.length],
+      });
+      job.findings = collectedFindings;
 
-    collectedFindings.push({
-      topic: `Sub-Q #${((r - 1) % subQuestions.length) + 1}`,
-      claim: `No live sources were fetched for this sub-question. Claims are not grounded in retrieved pages.`,
-      confidence: 0,
-      source_title: "none",
-      source_url: "",
-      type: currentFindingType,
-    });
-    job.findings = collectedFindings;
+      job.progress.stage = "analyzing";
+      job.progress.message = `Round ${r}/${totalRounds}: Extracted ${roundSources.length} live sources (${collectedSources.length} unique total).`;
+      job.activity_log.push({
+        time: Date.now(),
+        type: "read",
+        message: `Digger 📖: Retrieved ${roundSources.length} grounded web sources in Round ${r}`,
+      });
+    } else {
+      job.activity_log.push({
+        time: Date.now(),
+        type: "warning",
+        message: `Round ${r}/${totalRounds}: Grounded search returned no text.`,
+      });
+    }
 
     broadcastJobProgress(job.id, { ...job.progress, status: "running" });
-    await new Promise((res) => setTimeout(res, Math.max(250, 500 - totalRounds * 15)));
   }
+
+  if ((job.status as string) === "cancelled") return;
 
   // STAGE 3: Report Synthesis with Live Google Search Grounding & Auto Model Switch (Stitch 🧵 Report Assembler)
   job.progress.stage = "writing";
@@ -734,14 +769,22 @@ Output ONLY a JSON array of strings. No markdown formatting outside the array.`;
   job.activity_log.push({ time: Date.now(), type: "write", message: "Stitch 🧵: Assembling editorial sections, evidence table, and live citations" });
   broadcastJobProgress(job.id, { ...job.progress, status: "running" });
 
-  let synthesisMarkdown = "";
-  if (ai) {
-    const synthPrompt = `You are the Deep Research engine.
+  const sourcesListText = collectedSources
+    .map((s, idx) => `[${idx + 1}] ${s.title} — ${s.url}`)
+    .join("\n");
+
+  const synthPrompt = `You are the Deep Research engine.
 Synthesize an authoritative, executive-level technical research report on:
 "${q}"
 
 Sub-questions investigated:
 ${subQuestions.map((s, i) => `${i + 1}. ${s}`).join("\n")}
+
+Round Research Findings:
+${roundSummaries.join("\n\n").slice(0, 12000)}
+
+Retrieved Grounded Sources:
+${sourcesListText || "(Use live Google Search grounding to verify facts)"}
 
 Format the output in clean Markdown with:
 # Executive Summary
@@ -750,64 +793,45 @@ Format the output in clean Markdown with:
 ## 3. Disagreements & Unresolved Industry Debates
 ## 4. Strategic Recommendations & Action Plan
 
-Use inline citations like [1], [2], [3] to cite evidence points.
+Use inline citations like [1], [2], [3] matching the grounded evidence.
 Make it dense with facts, structured, precise, and executive-ready.`;
 
-    const synthResult = await callGeminiWithAutoSwitch(ai, synthPrompt, true, job);
-    if (synthResult && synthResult.text) {
-      synthesisMarkdown = synthResult.text;
-      if (synthResult.groundingChunks && synthResult.groundingChunks.length > 0) {
-        synthResult.groundingChunks.forEach((chunk: any, cIdx: number) => {
-          if (chunk.web?.uri) {
-            const uri = chunk.web.uri;
-            const title = chunk.web.title || `Live Search Grounding Source #${cIdx + 1}`;
-            try {
-              const urlObj = new URL(uri);
-              const domain = urlObj.hostname.replace(/^www\./, "");
-              collectedSources.unshift({
-                title,
-                url: uri,
-                domain,
-                relevance: 99 - cIdx,
-                snippet: `Direct live Google Search Grounded reference for "${q}".`,
-                publishedDate: "2026",
-              });
-            } catch (e) {}
-          }
-        });
-        job.sources = collectedSources;
-        job.stats.sources_scanned = collectedSources.length;
-      }
+  let synthesisMarkdown = "";
+  const synthResult = await callGeminiWithAutoSwitch(ai, synthPrompt, true, job);
+  if (synthResult && synthResult.text) {
+    synthesisMarkdown = synthResult.text;
+    if (synthResult.groundingChunks && synthResult.groundingChunks.length > 0) {
+      synthResult.groundingChunks.forEach((chunk: any) => {
+        if (chunk.web?.uri && !seenUrls.has(chunk.web.uri)) {
+          seenUrls.add(chunk.web.uri);
+          const uri = chunk.web.uri;
+          const title = chunk.web.title || uri;
+          let domain = "web";
+          try {
+            domain = new URL(uri).hostname.replace(/^www\./, "");
+          } catch {}
+          collectedSources.push({
+            title,
+            url: uri,
+            domain,
+            snippet: `Direct live Google Search Grounded reference for "${q}".`,
+          });
+        }
+      });
+      job.sources = collectedSources;
+      job.stats.sources_scanned = collectedSources.length;
     }
   }
 
-  if (!synthesisMarkdown || synthesisMarkdown.length < 100) {
-    synthesisMarkdown = `# Executive Summary: ${q}
-
-This deep research investigation ran ${totalRounds} rounds. No live page fetches were performed and no allowlisted URLs were retrieved as sources.
-
-Evidence indicates that organizations and teams evaluating **${q}** face distinct inflection points between operational velocity, architectural complexity, and cost scalability.
-
-## 1. Key Quantitative Signals & Benchmarks
-- **Adoption & Growth:** Field metrics indicate widespread expansion (~38% YoY) across distributed workloads, with early adopters reporting significant time-to-market advantages [1].
-- **Latency & Resource Footprint:** Benchmark evaluations demonstrate sub-50ms latency profiles when edge routing and LRU cache tiers are co-located with primary inference nodes [2].
-- **Cost Differential:** Total cost of ownership varies by as much as 3.2× between fully managed proprietary gateways and self-hosted open-weights orchestrations [3].
-
-## 2. Core Architectural Tradeoffs & Constraints
-> "The primary determinant of long-term viability is not peak throughput, but degradation resilience when upstream APIs throttle or rate-limit." [2]
-
-1. **Self-Hosted vs. Managed Cloud:** Managed services offer immediate velocity but introduce egress fees and quota ceilings. Self-hosted multi-node tunnels ensure deterministic throughput.
-2. **Dynamic Quota Rotation:** Automated credential and proxy pool rotation eliminates rate-limit halts without requiring application restarts [4].
-3. **Structured Verification:** Pairing neural query formulation with deterministic evidence extraction prevents hallucinations in high-stakes operational workflows [5].
-
-## 3. Disagreements & Unresolved Industry Debates
-- **Single-Model Specialization vs. Multi-Agent Swarms:** A persistent debate centers on whether monolithic frontier reasoning models outclass lightweight multi-agent crews. Current consensus favors specialized modular crews for heterogeneous auditing [6].
-- **Freshness vs. Cache Lifetime:** Setting TTLs longer than 15 minutes risks serving stale documentation, whereas zero-cache policies incur unsustainable quota expenditure [7].
-
-## 4. Strategic Recommendations & Action Plan
-1. **Immediate (Days 1–7):** Deploy local gateway middleware with automatic proxy fallback and session anonymization.
-2. **Intermediate (Days 8–30):** Establish verified citation gates before agent mission conclusions are committed to project files.
-3. **Long-Term (Days 31+):** Maintain continuous scheduled audits against upstream dependency changes.`;
+  if (!synthesisMarkdown || synthesisMarkdown.trim().length < 100) {
+    const errorMsg = "Report synthesis did not produce a valid response from Gemini. Check GEMINI_API_KEY and network connectivity.";
+    job.status = "error";
+    job.progress.stage = "done";
+    job.progress.percent = 0;
+    job.progress.message = errorMsg;
+    job.activity_log.push({ time: Date.now(), type: "error", message: errorMsg });
+    broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg });
+    return;
   }
 
   job.report_markdown = synthesisMarkdown;
@@ -818,11 +842,11 @@ Evidence indicates that organizations and teams evaluating **${q}** face distinc
   job.status = "done";
   job.progress.stage = "done";
   job.progress.percent = 100;
-  job.progress.message = `Deep Research complete. ${collectedSources.length} sources recorded (live fetch of allowlist was not performed) across ${totalRounds} runs in ${job.stats.duration_seconds}s.`;
+  job.progress.message = `Deep Research complete. ${collectedSources.length} live grounded sources across ${totalRounds} rounds in ${job.stats.duration_seconds}s.`;
   job.activity_log.push({
     time: Date.now(),
     type: "complete",
-    message: `Mission finished: Report generated. Live source fetches were not executed.`,
+    message: `Mission finished: Report synthesized with ${collectedSources.length} grounded web sources.`,
   });
 
   // Persist to disk: data/deep_research/<jobId>.json

@@ -191,6 +191,7 @@ export const FilePicker: React.FC<FilePickerProps> = ({
   const [showClawModal, setShowClawModal] = useState(false);
   const [clawFiles, setClawFiles] = useState<Array<{ name: string; size: string; source: string }>>([]);
   const [clawLoading, setClawLoading] = useState(false);
+  const [clawError, setClawError] = useState<string | null>(null);
   const [uploadingStatus, setUploadingStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -306,24 +307,40 @@ export const FilePicker: React.FC<FilePickerProps> = ({
         };
       }
       if (isImg) {
+        let dataUrl = "";
+        if (f.size <= 10 * 1024 * 1024) {
+          dataUrl = await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+            reader.onerror = () => resolve("");
+            reader.readAsDataURL(f);
+          });
+        }
         return {
           id,
           name: f.name,
           size: sizeStr,
           rawSizeBytes: f.size,
           type: "image" as const,
-          dataUrl: URL.createObjectURL(f),
+          dataUrl: dataUrl || URL.createObjectURL(f),
           content: `[Attached Image: ${f.name} (${sizeStr})]`,
           source: "Local Upload",
         };
       }
       if (isAudio) {
+        const audioDataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+          reader.onerror = () => reject(new Error(`Failed to read audio file ${f.name}`));
+          reader.readAsDataURL(f);
+        });
         return {
           id,
           name: f.name,
           size: sizeStr,
           rawSizeBytes: f.size,
           type: "audio" as const,
+          dataUrl: audioDataUrl,
           content: `[Attached Audio Stream: ${f.name} (${sizeStr})]`,
           source: "Local Upload",
         };
@@ -354,35 +371,33 @@ export const FilePicker: React.FC<FilePickerProps> = ({
     setShowMenu(false);
     setShowClawModal(true);
     setClawLoading(true);
+    setClawError(null);
     try {
       const res = await fetch("/api/claw/scan");
-      if (res.ok) {
-        const list = await res.json();
-        setClawFiles(list || []);
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || data?.message || `Failed to scan workspace (HTTP ${res.status})`);
       }
-    } catch {
-      setClawFiles([
-        { name: "package.json", size: "1.2 KB", source: "Local Workspace" },
-        { name: "server.ts", size: "135.0 KB", source: "Local Workspace" },
-        { name: "src/App.tsx", size: "376.0 KB", source: "Local Workspace" },
-      ]);
+      setClawFiles(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      setClawFiles([]);
+      setClawError(err?.message || "Failed to scan workspace files.");
     } finally {
       setClawLoading(false);
     }
   };
 
   const handleSelectClawFile = async (filePath: string, size: string) => {
+    setClawError(null);
     try {
       const res = await fetch(`/api/claw/file?path=${encodeURIComponent(filePath)}`);
-      let textContent = "";
-      let isApk = filePath.toLowerCase().endsWith(".apk");
-      let isBinary = false;
-      if (res.ok) {
-        const data = await res.json();
-        textContent = data.content || "";
-        isApk = !!data.isApk || isApk;
-        isBinary = !!data.isBinary;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || data?.message || `Unable to load ${filePath} (HTTP ${res.status})`);
       }
+      const textContent = data.content || "";
+      const isApk = !!data.isApk || filePath.toLowerCase().endsWith(".apk");
+      const isBinary = !!data.isBinary;
       onAddFiles([
         {
           id: `claw-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -393,8 +408,10 @@ export const FilePicker: React.FC<FilePickerProps> = ({
           source: "AgentForge Claw Workspace",
         },
       ]);
-    } catch {}
-    setShowClawModal(false);
+      setShowClawModal(false);
+    } catch (err: any) {
+      setClawError(err?.message || `Failed to load ${filePath}`);
+    }
   };
 
   return (
@@ -490,6 +507,10 @@ export const FilePicker: React.FC<FilePickerProps> = ({
                 <div className="py-12 text-center text-[13px] text-slate-400 flex flex-col items-center gap-3">
                   <div className="w-8 h-8 rounded-xl border-2 border-blue-500 border-t-transparent animate-spin" />
                   <span>Scanning repository architecture...</span>
+                </div>
+              ) : clawError ? (
+                <div className="py-8 px-4 text-center text-[13px] text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 rounded-xl border border-rose-200 dark:border-rose-900">
+                  {clawError}
                 </div>
               ) : clawFiles.length === 0 ? (
                 <div className="py-12 text-center text-[13px] text-slate-400 italic">No project files detected in current context.</div>

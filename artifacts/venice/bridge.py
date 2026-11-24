@@ -158,18 +158,21 @@ async def complete(payload: dict) -> dict:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
-    if cmd == "status":
-        print(json.dumps(asyncio.run(status())))
-    elif cmd == "rotate":
-        print(json.dumps(asyncio.run(rotate())))
-    elif cmd == "add-proxy":
-        raw = json.loads(sys.stdin.read() or "{}")
-        print(json.dumps(asyncio.run(add_proxy(str(raw.get("url") or "")))))
-    elif cmd == "complete":
-        raw = sys.stdin.read() or "{}"
-        print(json.dumps(asyncio.run(complete(json.loads(raw)))))
-    else:
-        print(json.dumps({"ok": False, "error": f"unknown command {cmd}"}))
+    try:
+        if cmd == "status":
+            print(json.dumps(asyncio.run(status())))
+        elif cmd == "rotate":
+            print(json.dumps(asyncio.run(rotate())))
+        elif cmd == "add-proxy":
+            raw = json.loads(sys.stdin.read() or "{}")
+            print(json.dumps(asyncio.run(add_proxy(str(raw.get("url") or "")))))
+        elif cmd == "complete":
+            raw = sys.stdin.read() or "{}"
+            print(json.dumps(asyncio.run(complete(json.loads(raw)))))
+        else:
+            print(json.dumps({"ok": False, "error": f"unknown command {cmd}"}))
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))
 
 
 if __name__ == "__main__":

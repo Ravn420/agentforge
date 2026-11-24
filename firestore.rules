@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isEmailVerified() {
+      return request.auth.token.email_verified == true;
+    }
+    function isOwner(data) {
+      return isSignedIn() && data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidProject(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerId']) &&
+             data.keys().hasOnly(['id', 'name', 'ownerId']) &&
+             isValidId(data.id) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+             isValidId(data.ownerId) &&
+             data.ownerId == request.auth.uid;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['id', 'projectId', 'title', 'status', 'progress', 'ownerId']) &&
+             data.keys().hasOnly(['id', 'projectId', 'title', 'status', 'progress', 'ownerId']) &&
+             isValidId(data.id) &&
+             isValidId(data.projectId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.status is string && data.status.size() >= 1 && data.status.size() <= 500 &&
+             data.progress is number && data.progress >= 0 && data.progress <= 100 &&
+             isValidId(data.ownerId) &&
+             data.ownerId == request.auth.uid;
+    }
+
+    // --- Collections ---
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && isOwner(existing());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && isEmailVerified() && isValidId(projectId) && isOwner(existing());
+
+      allow create: if isSignedIn() && isEmailVerified() && isValidId(projectId) &&
+                      isValidProject(incoming()) &&
+                      incoming().id == projectId;
+
+      allow update: if isSignedIn() && isEmailVerified() && isValidId(projectId) &&
+                      isValidProject(incoming()) && isOwner(existing()) &&
+                      incoming().ownerId == existing().ownerId &&
+                      incoming().id == existing().id &&
+                      incoming().diff(existing()).affectedKeys().hasOnly(['name']);
+
+      match /tasks/{taskId} {
+        function projectExists() {
+          return exists(/databases/$(database)/documents/projects/$(projectId));
+        }
+        function isProjectOwner() {
+          return get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        }
+
+        allow get: if isSignedIn() && isValidId(taskId) && isOwner(existing());
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isEmailVerified() && isValidId(taskId) && isOwner(existing());
+
+        allow create: if isSignedIn() && isEmailVerified() && isValidId(taskId) &&
+                        isValidTask(incoming()) &&
+                        incoming().id == taskId &&
+                        incoming().projectId == projectId &&
+                        projectExists() && isProjectOwner();
+
+        allow update: if isSignedIn() && isEmailVerified() && isValidId(taskId) &&
+                        isValidTask(incoming()) && isOwner(existing()) &&
+                        incoming().ownerId == existing().ownerId &&
+                        incoming().id == existing().id &&
+                        incoming().projectId == existing().projectId &&
+                        (
+                          incoming().diff(existing()).affectedKeys().hasOnly(['progress']) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status']) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'progress'])
+                        );
+      }
+    }
+  }
+}

@@ -186,15 +186,3 @@ export const carnivalTasks = {
     return rec;
   },
 };
-
-// Seed the three demo scheduled tasks the UI expected, if store is empty
-export function ensureSeed() {
-  const s = load();
-  if (s.tasks.length > 0) return;
-  const seeds = [
-    { title: "Daily repo sync", goal: "Pull latest and report changes", emoji: "☀️", when: "7:00 AM daily", status: "queued" as TaskStatus },
-    { title: "Weekly dependency audit", goal: "Check for outdated or vulnerable deps", emoji: "📦", when: "Mondays 9:00 AM", status: "queued" as TaskStatus },
-    { title: "Monthly knowledge cleanup", goal: "Archive stale notes and reindex", emoji: "🗂️", when: "1st of month", status: "paused" as TaskStatus },
-  ];
-  for (const seed of seeds) carnivalTasks.create(seed);
-}

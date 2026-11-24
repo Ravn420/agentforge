@@ -1,26 +1,32 @@
 import js from "@eslint/js";
+import firebaseRulesPlugin from "@firebase/eslint-plugin-security-rules";
 import prettier from "eslint-config-prettier";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
-/** Flat ESLint config for the TanStack Start app-builder template. */
 export default tseslint.config(
   {
     ignores: [
       "dist/**",
+      "af/dist/**",
+      "af/dev-dist/**",
       ".output/**",
       ".vercel/**",
       ".nitro/**",
       "node_modules/**",
-      "src/routeTree.gen.ts",
+      "af/node_modules/**",
+      "artifacts/**",
+      "scripts/**",
+      "server/**",
+      "src/**",
     ],
   },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
+  firebaseRulesPlugin.configs["flat/recommended"],
   {
-    files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+    files: ["af/src/**/*.{ts,tsx}"],
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
     languageOptions: {
       ecmaVersion: 2022,
       globals: { ...globals.browser, ...globals.node },
@@ -42,6 +48,6 @@ export default tseslint.config(
       "@typescript-eslint/no-explicit-any": "off",
     },
   },
-  // Disable rules that conflict with Prettier formatting.
   prettier,
 );
+

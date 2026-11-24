@@ -38,14 +38,25 @@ class AttestationPool:
         self._rr = 0
 
     async def get(self) -> str:
-        """Return a live token or empty string. Never raises, never blocks a request."""
+        """Return a live token or empty string. Never raises, never blocks long."""
         now = asyncio.get_event_loop().time()
         self._tokens = [(t, ts) for t, ts in self._tokens if now - ts < self.ttl]
         if self._tokens:
             self._logged_empty = False
             self._rr = (self._rr + 1) % len(self._tokens)
             return self._tokens[self._rr][0]
-        # Kick a background fill. Do not await it — a request must not wait on mint.
+        # Perform a fast one-shot mint when empty so single-shot bridge calls carry an attestation token.
+        try:
+            async with self._lock:
+                self._tokens = [(t, ts) for t, ts in self._tokens if asyncio.get_event_loop().time() - ts < self.ttl]
+                if not self._tokens:
+                    token = await asyncio.wait_for(self.mint(), timeout=6.0)
+                    if token:
+                        self._tokens.append((token, asyncio.get_event_loop().time()))
+                        self._logged_empty = False
+                        return token
+        except Exception:
+            pass
         self._kick_fill()
         if not self._logged_empty:
             log.info("attestation pool empty; proceeding without header this cycle")

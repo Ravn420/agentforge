@@ -57,16 +57,7 @@ export const GatewaysView: React.FC<GatewaysViewProps> = ({
   const baseUrl = `${origin}/api/v1`;
   const aliasUrl = `${origin}/copilot/v1`;
 
-  const availableModels = copilotAuth.sampleModels || [
-    "copilot-gpt-4o",
-    "copilot-claude-3.5-sonnet",
-    "copilot-o1-mini",
-    "copilot-codex-v2",
-    "copilot-gpt-4o-mini",
-    "copilot-o3-mini",
-    "copilot-claude-3.5-haiku",
-    "copilot-text-embedding",
-  ];
+  const availableModels = copilotAuth.sampleModels || [];
 
   const samplePrompts = [
     { label: "LRU Cache", prompt: "Write a high-performance in-memory LRU Cache class in TypeScript with O(1) get and set operations." },
@@ -143,11 +134,11 @@ export const GatewaysView: React.FC<GatewaysViewProps> = ({
 
           <div className="flex items-center gap-3 text-[13px] text-slate-500 dark:text-slate-500">
             <span className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-xl bg-emerald-500" />
-              Upstream: @{copilotAuth.username || "ayresjay"}
+              <span className={`w-1.5 h-1.5 rounded-xl ${copilotAuth.connected ? "bg-emerald-500" : "bg-slate-400"}`} />
+              {copilotAuth.username ? `Upstream: @${copilotAuth.username}` : "Upstream: Not connected"}
             </span>
             <span>·</span>
-            <span>Plan: {copilotAuth.plan || "Copilot Business"}</span>
+            <span>Plan: {copilotAuth.plan || "No active session"}</span>
             <span>·</span>
             <button
               type="button"
