@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { initializeApp } from "firebase/app";
 import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, User, signOut } from "firebase/auth";
 import firebaseConfig from "../../../firebase-applet-config.json";
+import type { DesignDocument } from "../shared/figmaTypes";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -91,6 +92,29 @@ export interface ProjectTaskItem {
   ownerId?: string;
 }
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function sanitizeFirestoreId(raw: string): string {
+  const cleaned = String(raw || "")
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 128);
+  return cleaned || `doc_${Date.now()}`;
+}
+
 export function useFirestoreWorkspace(
   activeProject: ProjectSummary | null,
   setActiveProject: (project: ProjectSummary | null) => void,
@@ -117,6 +141,8 @@ export function useFirestoreWorkspace(
       return [];
     }
   });
+
+  const [cloudDesigns, setCloudDesigns] = useState<DesignDocument[]>([]);
 
   const handleSignIn = async () => {
     if (authBusy) return;
@@ -157,6 +183,7 @@ export function useFirestoreWorkspace(
   };
 
   useEffect(() => {
+    void getFirestoreClient();
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser(u);
       setAuthReady(true);
@@ -204,6 +231,7 @@ export function useFirestoreWorkspace(
 
   useEffect(() => {
     if (!authReady || !user || !activeProject) return;
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(activeProject.id)) return;
     let cancelled = false;
     let unsubTasks: (() => void) | undefined;
 
@@ -233,6 +261,36 @@ export function useFirestoreWorkspace(
       if (unsubTasks) unsubTasks();
     };
   }, [authReady, user, activeProject]);
+
+  useEffect(() => {
+    if (!authReady || !user) {
+      setCloudDesigns([]);
+      return;
+    }
+    let cancelled = false;
+    let unsubDesigns: (() => void) | undefined;
+
+    getFirestoreClient()
+      .then(({ db, fs }) => {
+        if (cancelled) return;
+        const qDesigns = fs.query(fs.collection(db, "designs"), fs.where("ownerId", "==", user.uid));
+        unsubDesigns = fs.onSnapshot(
+          qDesigns,
+          (snapshot) => {
+            const docs = snapshot.docs.map((d) => d.data() as DesignDocument);
+            docs.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+            setCloudDesigns(docs);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, "designs")
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      if (unsubDesigns) unsubDesigns();
+    };
+  }, [authReady, user]);
 
   const addProject = async (name: string): Promise<ProjectSummary> => {
     const cleanName = name.trim().slice(0, 200);
@@ -303,6 +361,19 @@ export function useFirestoreWorkspace(
     }
   };
 
+  const deleteProjectTask = async (projectId: string, taskId: string) => {
+    if (user) {
+      try {
+        const { db, fs } = await getFirestoreClient();
+        await fs.deleteDoc(fs.doc(db, "projects", projectId, "tasks", taskId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `projects/${projectId}/tasks/${taskId}`);
+      }
+    } else {
+      setProjectTasks((prev) => prev.filter((t) => t.id !== taskId));
+    }
+  };
+
   const updateProjectTaskProgress = async (projectId: string, taskId: string, progress: number) => {
     const boundedProgress = Math.max(0, Math.min(100, Number(progress) || 0));
     if (user) {
@@ -320,17 +391,88 @@ export function useFirestoreWorkspace(
     }
   };
 
+  const saveDesignToCloud = async (docToSave: DesignDocument): Promise<boolean> => {
+    if (!user) return false;
+    const safeId = sanitizeFirestoreId(docToSave.id);
+    const boundedPages = (docToSave.pages || []).slice(0, 20).map((page, idx) => ({
+      ...page,
+      id: sanitizeFirestoreId(page.id || `page_${idx + 1}`),
+      name: String(page.name || `Page ${idx + 1}`).trim().slice(0, 200) || `Page ${idx + 1}`,
+      viewport: page.viewport === "mobile" || page.viewport === "tablet" ? page.viewport : ("desktop" as const),
+    }));
+    if (boundedPages.length === 0) return false;
+    const safeActivePageId = sanitizeFirestoreId(docToSave.activePageId || boundedPages[0].id);
+
+    const payload: Record<string, unknown> = {
+      id: safeId,
+      ownerId: user.uid,
+      name: String(docToSave.name || "Untitled Design").trim().slice(0, 200) || "Untitled Design",
+      updatedAt: String(docToSave.updatedAt || new Date().toISOString()).slice(0, 64),
+      kit: String(docToSave.kit || "simple-ds").slice(0, 64),
+      activePageId: safeActivePageId,
+      variables: stripUndefinedDeep(docToSave.variables),
+      pages: stripUndefinedDeep(boundedPages),
+    };
+    if (Array.isArray(docToSave.components)) {
+      payload.components = stripUndefinedDeep(
+        docToSave.components.slice(0, 50).map((comp, idx) => ({
+          ...comp,
+          id: sanitizeFirestoreId(comp.id || `comp_${idx + 1}`),
+          name: String(comp.name || "Component").trim().slice(0, 200) || "Component",
+          type: String(comp.type || "COMPONENT").slice(0, 32),
+        }))
+      );
+    }
+    const cleanProjectId = docToSave.projectId ? String(docToSave.projectId).trim().slice(0, 128) : "";
+    if (cleanProjectId) {
+      payload.projectId = cleanProjectId;
+    }
+    const cleanProjectName = docToSave.projectName ? String(docToSave.projectName).trim().slice(0, 200) : "";
+    if (cleanProjectName) {
+      payload.projectName = cleanProjectName;
+    }
+    if (docToSave.projectScanSummary) {
+      payload.projectScanSummary = String(docToSave.projectScanSummary).slice(0, 1000);
+    }
+    if (docToSave.implementedPath) {
+      payload.implementedPath = String(docToSave.implementedPath).slice(0, 300);
+    }
+
+    try {
+      const { db, fs } = await getFirestoreClient();
+      await fs.setDoc(fs.doc(db, "designs", safeId), payload);
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `designs/${safeId}`);
+    }
+  };
+
+  const deleteDesignFromCloud = async (id: string): Promise<void> => {
+    if (!user) return;
+    const safeId = sanitizeFirestoreId(id);
+    try {
+      const { db, fs } = await getFirestoreClient();
+      await fs.deleteDoc(fs.doc(db, "designs", safeId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `designs/${safeId}`);
+    }
+  };
+
   return {
     user,
     authReady,
     authBusy,
     projectsList,
     projectTasks,
+    cloudDesigns,
     handleSignIn,
     handleSignOut,
     addProject,
     deleteProject,
     addProjectTask,
+    deleteProjectTask,
     updateProjectTaskProgress,
+    saveDesignToCloud,
+    deleteDesignFromCloud,
   };
 }

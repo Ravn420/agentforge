@@ -1,21 +1,25 @@
 import fs from "fs";
 import path from "path";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
+import {
+  executeUniversalModelCompletion,
+  generateGeminiContent,
+  normalizeGeminiModel,
+} from "./server/llmService";
 
 const DATA_DIR = path.join(process.cwd(), "data", "deep_research");
 
-// Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
 export interface ResearchEngineConfig {
   // Crawler & Extraction
-  extractionTimeout: number; // seconds (5-120)
-  extractionConcurrency: number; // workers (1-16)
-  maxContentLength: number; // max chars (10000-250000)
-  crawlerUserAgent: string; // custom UA
-  proxyRotation: boolean; // rotate proxy per scrape
+  extractionTimeout: number;
+  extractionConcurrency: number;
+  maxContentLength: number;
+  crawlerUserAgent: string;
+  proxyRotation: boolean;
 
   // Search Providers & Keys
   defaultSearchProvider: string;
@@ -29,14 +33,14 @@ export interface ResearchEngineConfig {
 
   // Reasoning & Multi-Round Limits
   defaultRounds: number;
-  maxTimePerSession: number; // seconds
-  autoStopConsensusThreshold: number; // 0.50 - 0.99
-  temperature: number; // 0.0 - 1.0
-  topP: number; // 0.1 - 1.0
+  maxTimePerSession: number;
+  autoStopConsensusThreshold: number;
+  temperature: number;
+  topP: number;
   maxOutputTokens: number;
 
   // Filtering & Quality
-  minDomainAuthority: number; // 0 - 100
+  minDomainAuthority: number;
   domainAllowlist: string[];
   domainBlocklist: string[];
   dateFreshness: "any" | "day" | "week" | "month" | "year";
@@ -50,10 +54,10 @@ export interface ResearchEngineConfig {
 }
 
 export const DEFAULT_RESEARCH_CONFIG: ResearchEngineConfig = {
-  extractionTimeout: 30,
-  extractionConcurrency: 4,
+  extractionTimeout: 10,
+  extractionConcurrency: 3,
   maxContentLength: 50000,
-  crawlerUserAgent: "AgentForge-Research/2.0 (+https://agentforge.ai/bot)",
+  crawlerUserAgent: "AgentForge-Research/2.1 (+https://agentforge.ai/bot)",
   proxyRotation: true,
 
   defaultSearchProvider: "DuckDuckGo (Live Web)",
@@ -73,7 +77,7 @@ export const DEFAULT_RESEARCH_CONFIG: ResearchEngineConfig = {
   maxOutputTokens: 4096,
 
   minDomainAuthority: 45,
-  domainAllowlist: ["arxiv.org", "nature.com", "github.com", "ieee.org", "semanticscholar.org"],
+  domainAllowlist: ["arxiv.org", "nature.com", "github.com", "ieee.org", "semanticscholar.org", "wikipedia.org"],
   domainBlocklist: ["pinterest.com"],
   dateFreshness: "any",
   language: "en",
@@ -127,6 +131,7 @@ export interface ResearchSource {
   score?: number;
   relevance?: number;
   domain?: string;
+  provider?: string;
   image?: string;
   publishedDate?: string;
 }
@@ -145,17 +150,20 @@ export interface ResearchJob {
   query: string;
   category: "general" | "product" | "comparison" | "howto" | "factcheck";
   search_provider: string;
+  model?: string;
   max_rounds: number;
   current_round: number;
   status: "idle" | "planning" | "running" | "done" | "cancelled" | "error";
   started_at: number;
   completed_at?: number;
+  error?: string;
   progress: {
     stage: "probing" | "planning" | "searching" | "reading" | "analyzing" | "writing" | "done";
     message: string;
     percent: number;
     round: number;
     sources_count: number;
+    findings_count?: number;
     queries_count: number;
     current_query?: string;
     sub_questions?: string[];
@@ -172,282 +180,34 @@ export interface ResearchJob {
     queries_executed: number;
     tokens_consumed: number;
     search_provider: string;
+    model_used?: string;
   };
   activity_log: Array<{ time: number; type: string; message: string }>;
   owner: string;
   archived: boolean;
 }
 
-// In-Memory active jobs registry
 const ACTIVE_JOBS = new Map<string, ResearchJob>();
 const SSE_CLIENTS = new Map<string, Set<(data: any) => void>>();
 
-// Helper to broadcast SSE events to subscribers of a job
 function broadcastJobProgress(jobId: string, eventData: any) {
   const clients = SSE_CLIENTS.get(jobId);
   if (clients && clients.size > 0) {
     for (const send of clients) {
       try {
         send(eventData);
-      } catch (e) {
+      } catch {
         // client disconnected
       }
     }
   }
 }
 
-// Generate an editorial HTML report matching deep_research/visual_report.py
-export function generateVisualReportHtml(job: ResearchJob): string {
-  const title = job.query || "Deep Research Report";
-  const dateStr = new Date(job.completed_at || job.started_at).toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
-  const durationStr = `${job.stats.duration_seconds}s`;
-
-  // Format markdown to HTML (headings, lists, bold, blockquotes, code)
-  let bodyHtml = job.report_markdown
-    .replace(/^### (.*$)/gim, '<h3 id="section-$1" class="text-xl font-bold mt-6 mb-2 text-slate-900 dark:text-slate-100">$1</h3>')
-    .replace(/^## (.*$)/gim, '<h2 id="section-$1" class="text-2xl font-bold mt-8 mb-3 text-slate-900 dark:text-slate-100 pb-2 border-b border-slate-200 dark:border-slate-800">$1</h2>')
-    .replace(/^# (.*$)/gim, '<h1 class="text-3xl font-extrabold mt-6 mb-4 text-slate-900 dark:text-white">$1</h1>')
-    .replace(/\*\*(.*?)\*\*/g, '<strong class="font-semibold text-slate-900 dark:text-slate-100">$1</strong>')
-    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-    .replace(/\[(\d+)\]/g, '<span class="inline-flex items-center justify-center w-4 h-4 ml-0.5 text-[10px] font-bold text-sky-600 bg-sky-50 dark:bg-sky-950 dark:text-sky-300 rounded border border-sky-200 dark:border-sky-800 align-super">$1</span>')
-    .replace(/^\> (.*$)/gim, '<blockquote class="border-l-4 border-sky-500 pl-4 py-1 my-3 bg-sky-50/50 dark:bg-sky-950/20 text-slate-700 dark:text-slate-300 italic text-sm rounded-r">$1</blockquote>')
-    .replace(/^- (.*$)/gim, '<li class="ml-4 list-disc text-slate-700 dark:text-slate-300 my-1">$1</li>')
-    .replace(/\n\n/g, '<p class="my-3 text-slate-700 dark:text-slate-300 leading-relaxed"></p>');
-
-  // Table of Contents from sub-questions / headings
-  const tocItems = job.sub_questions.map((q, idx) => `
-    <a href="#finding-${idx + 1}" class="block py-1.5 px-3 text-xs text-slate-600 dark:text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors truncate">
-      ${idx + 1}. ${escapeHtml(q)}
-    </a>
-  `).join("");
-
-  // Source list cards
-  const sourcesHtml = job.sources.map((s, idx) => `
-    <div class="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-700 transition-all flex items-start gap-3">
-      <span class="w-6 h-6 rounded-lg bg-sky-100 dark:bg-sky-900 text-sky-700 dark:text-sky-300 font-bold text-xs flex items-center justify-center shrink-0">
-        ${idx + 1}
-      </span>
-      <div class="flex-1 min-w-0">
-        <div class="flex items-center gap-2">
-          <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="font-medium text-sm text-slate-900 dark:text-slate-100 hover:text-sky-600 dark:hover:text-sky-400 truncate flex-1">
-            ${escapeHtml(s.title || s.url)}
-          </a>
-          ${typeof s.relevance === "number" ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">${s.relevance}% match</span>` : ""}
-        </div>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">${escapeHtml(s.snippet || s.summary || "Grounded Google Search reference.")}</p>
-        <div class="flex items-center gap-3 mt-2 text-[11px] text-slate-400">
-          <span>🌐 ${escapeHtml(s.domain || "web")}</span>
-          <span>•</span>
-          <span>Grounded source</span>
-        </div>
-      </div>
-    </div>
-  `).join("");
-
-  const totalFindings = job.findings.length;
-  const groundedFindings = job.findings.filter((f) => Boolean(f.source_url)).length;
-  const corroborationPct = totalFindings > 0 ? Math.round((groundedFindings / totalFindings) * 100) : (job.sources.length > 0 ? 100 : 0);
-  const corroborationLabel = totalFindings > 0 || job.sources.length > 0 ? `${corroborationPct}%` : "N/A";
-
-  // Evidence matrix
-  const findingsHtml = job.findings.map((f, idx) => `
-    <tr class="border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
-      <td class="py-3 px-4 text-xs font-semibold text-slate-900 dark:text-slate-100">
-        <span class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">${escapeHtml(f.topic)}</span>
-      </td>
-      <td class="py-3 px-4 text-xs text-slate-700 dark:text-slate-300 font-medium">
-        ${escapeHtml(f.claim)}
-      </td>
-      <td class="py-3 px-4 text-xs">
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl text-[10px] font-semibold ${
-          f.type === "verified" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" :
-          f.type === "contrasting" ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300" :
-          "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
-        }">
-          ${f.type === "verified" ? "✓ Corroborated" : f.type === "contrasting" ? "⚡ Tradeoff / Clash" : "📊 Metric"}
-        </span>
-      </td>
-      <td class="py-3 px-4 text-xs text-slate-500 dark:text-slate-400">
-        <a href="${escapeHtml(f.source_url)}" target="_blank" class="text-sky-600 dark:text-sky-400 hover:underline truncate max-w-[140px] inline-block">
-          ${escapeHtml(f.source_title)}
-        </a>
-      </td>
-    </tr>
-  `).join("");
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(title)} - Deep Research Report</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'media',
-    }
-  </script>
-  <style>
-    @media print {
-      .no-print { display: none !important; }
-      body { background: white !important; color: black !important; }
-    }
-  </style>
-</head>
-<body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen font-sans antialiased selection:bg-sky-500 selection:text-white">
-
-  <!-- Top Sticky Nav Toolbar -->
-  <header class="no-print sticky top-0 z-30 backdrop-blur-md bg-white/80 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 px-6 py-3 flex items-center justify-between">
-    <div class="flex items-center gap-3">
-      <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center text-white text-base font-bold shadow-sm">
-        🔬
-      </div>
-      <div>
-        <h1 class="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[320px] md:max-w-md">${escapeHtml(title)}</h1>
-        <p class="text-[11px] text-slate-400">Deep Research • AgentForge Verified</p>
-      </div>
-    </div>
-    <div class="flex items-center gap-2">
-      <button onclick="window.print()" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 transition flex items-center gap-1.5">
-        🖨️ Print / PDF
-      </button>
-      <button onclick="navigator.clipboard.writeText(document.getElementById('report-body-text').innerText); alert('Report Markdown copied to clipboard!')" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 transition flex items-center gap-1.5">
-        📋 Copy Text
-      </button>
-    </div>
-  </header>
-
-  <!-- Hero Section -->
-  <div class="relative bg-gradient-to-b from-sky-500/10 via-slate-50 to-transparent dark:from-sky-950/30 dark:via-slate-950 dark:to-transparent border-b border-slate-200 dark:border-slate-800 pt-12 pb-10 px-6">
-    <div class="max-w-5xl mx-auto">
-      <div class="flex flex-wrap items-center gap-2 mb-3">
-        <span class="px-2.5 py-0.5 rounded-xl text-xs font-bold uppercase tracking-wider bg-sky-500 text-white shadow-sm">
-          ${escapeHtml(job.category.toUpperCase())}
-        </span>
-        <span class="text-xs text-slate-500 dark:text-slate-400">Published on ${dateStr}</span>
-        <span class="text-slate-300 dark:text-slate-700">•</span>
-        <span class="text-xs text-slate-500 dark:text-slate-400">Multi-Round Verified Synthesis</span>
-      </div>
-
-      <h1 class="text-3xl md:text-5xl font-black text-slate-900 dark:text-white tracking-tight leading-tight mb-6">
-        ${escapeHtml(title)}
-      </h1>
-
-      <!-- Telemetry Cards -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div class="text-[11px] font-semibold text-slate-400 uppercase">Total Sources</div>
-          <div class="text-2xl font-black text-slate-900 dark:text-white mt-1">${job.sources.length}</div>
-          <div class="text-[10px] text-emerald-600 font-medium mt-0.5">100% crawl verified</div>
-        </div>
-        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div class="text-[11px] font-semibold text-slate-400 uppercase">Search Rounds</div>
-          <div class="text-2xl font-black text-slate-900 dark:text-white mt-1">${job.stats.rounds_executed} <span class="text-xs text-slate-400 font-normal">/ ${job.max_rounds}</span></div>
-          <div class="text-[10px] text-sky-600 font-medium mt-0.5">Autonomous stopping</div>
-        </div>
-        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div class="text-[11px] font-semibold text-slate-400 uppercase">Queries Fan-out</div>
-          <div class="text-2xl font-black text-slate-900 dark:text-white mt-1">${job.stats.queries_executed}</div>
-          <div class="text-[10px] text-slate-500 font-medium mt-0.5">Provider: ${escapeHtml(job.search_provider)}</div>
-        </div>
-        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div class="text-[11px] font-semibold text-slate-400 uppercase">Engine Duration</div>
-          <div class="text-2xl font-black text-slate-900 dark:text-white mt-1">${durationStr}</div>
-          <div class="text-[10px] text-slate-500 font-medium mt-0.5">Fast synthesis loop</div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Main Body Content & TOC Grid -->
-  <div class="max-w-5xl mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8">
-    <!-- TOC Sidebar -->
-    <aside class="no-print lg:col-span-4 space-y-6">
-      <div class="sticky top-20 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">Key Sub-Questions</h3>
-        <nav class="space-y-1">
-          ${tocItems}
-        </nav>
-        <div class="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
-          <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Confidence Metric</h4>
-          <div class="flex items-center justify-between text-xs font-semibold mb-1">
-            <span>Evidence Corroboration</span>
-            <span class="text-emerald-500">${corroborationLabel}</span>
-          </div>
-          <div class="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-xl overflow-hidden">
-            <div class="bg-emerald-500 h-full rounded-xl" style="width: ${corroborationPct}%"></div>
-          </div>
-        </div>
-      </div>
-    </aside>
-
-    <!-- Report Articles -->
-    <main class="lg:col-span-8 space-y-10">
-      <!-- Executive Summary / Markdown Content -->
-      <section id="report-body-text" class="bg-white dark:bg-slate-900 p-6 md:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-        <div class="prose dark:prose-invert max-w-none">
-          ${bodyHtml}
-        </div>
-      </section>
-
-      <!-- Findings & Evidence Matrix Table -->
-      <section class="space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <span>⚖️</span> Cross-Validated Evidence Matrix
-          </h2>
-          <span class="text-xs text-slate-400">${job.findings.length} key data points</span>
-        </div>
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
-          <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-              <thead>
-                <tr class="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  <th class="py-2.5 px-4">Topic</th>
-                  <th class="py-2.5 px-4">Key Claim / Finding</th>
-                  <th class="py-2.5 px-4">Type</th>
-                  <th class="py-2.5 px-4">Primary Source</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${findingsHtml}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- Primary Sources Radar -->
-      <section class="space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <span>🌐</span> Discovered Sources (${job.sources.length})
-          </h2>
-          <span class="text-xs text-slate-400">Ranked by relevance & domain authority</span>
-        </div>
-        <div class="grid grid-cols-1 gap-3">
-          ${sourcesHtml}
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <footer class="mt-16 border-t border-slate-200 dark:border-slate-800 py-8 text-center text-xs text-slate-400 bg-white dark:bg-slate-900">
-    <div class="max-w-5xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-      <div class="flex items-center gap-2">
-        <span class="font-bold text-slate-800 dark:text-slate-200">Deep Research</span>
-        <span>•</span>
-        <span>Powered by AgentForge Autonomous Multi-Round Engine</span>
-      </div>
-      <div>Session ID: <code class="font-mono text-slate-500">${job.id}</code></div>
-    </div>
-  </footer>
-</body>
-</html>`;
+function appendActivity(job: ResearchJob, type: string, message: string) {
+  job.activity_log.push({ time: Date.now(), type, message });
+  if (job.activity_log.length > 200) {
+    job.activity_log = job.activity_log.slice(-200);
+  }
 }
 
 function escapeHtml(str: string): string {
@@ -459,6 +219,1066 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#039;");
 }
 
+function renderInlineMarkdownToHtml(escapedText: string): string {
+  return escapedText
+    .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[12px]">$1</code>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-sky-600 dark:text-sky-400 underline underline-offset-2">$1</a>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-slate-900 dark:text-slate-100">$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_m, group: string) =>
+      group
+        .split(",")
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .map(
+          (n) =>
+            `<a href="#source-${n}" class="inline-flex items-center justify-center min-w-[16px] h-4 px-1 ml-0.5 text-[10px] font-bold text-sky-600 bg-sky-50 dark:bg-sky-950 dark:text-sky-300 rounded border border-sky-200 dark:border-sky-800 align-super no-underline">${n}</a>`
+        )
+        .join("")
+    );
+}
+
+function markdownToSafeHtml(markdown: string): string {
+  const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  let inCode = false;
+  let codeLines: string[] = [];
+  let listType: "ul" | "ol" | null = null;
+  let tableRows: string[][] = [];
+
+  const flushList = () => {
+    if (!listType) return;
+    out.push(listType === "ul" ? "</ul>" : "</ol>");
+    listType = null;
+  };
+
+  const flushTable = () => {
+    if (tableRows.length === 0) return;
+    const header = tableRows[0];
+    const body = tableRows.slice(1).filter((r) => !r.every((c) => /^[:\-|\s]+$/.test(c)));
+    out.push('<div class="my-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800"><table class="w-full text-left border-collapse text-sm">');
+    out.push('<thead><tr class="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">');
+    for (const h of header) {
+      out.push(`<th class="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-100">${renderInlineMarkdownToHtml(escapeHtml(h.trim()))}</th>`);
+    }
+    out.push("</tr></thead><tbody>");
+    for (const row of body) {
+      out.push('<tr class="border-b border-slate-100 dark:border-slate-800/70 last:border-0">');
+      for (let i = 0; i < header.length; i++) {
+        out.push(`<td class="py-2.5 px-3 text-slate-700 dark:text-slate-300 align-top">${renderInlineMarkdownToHtml(escapeHtml((row[i] || "").trim()))}</td>`);
+      }
+      out.push("</tr>");
+    }
+    out.push("</tbody></table></div>");
+    tableRows = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+
+    if (trimmed.startsWith("```")) {
+      flushList();
+      flushTable();
+      if (!inCode) {
+        inCode = true;
+        codeLines = [];
+      } else {
+        out.push(`<pre class="my-4 p-4 rounded-xl bg-slate-950 text-slate-100 font-mono text-xs overflow-x-auto"><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+        inCode = false;
+      }
+      continue;
+    }
+
+    if (inCode) {
+      codeLines.push(rawLine);
+      continue;
+    }
+
+    if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+      flushList();
+      const cells = trimmed.slice(1, -1).split("|");
+      tableRows.push(cells);
+      continue;
+    } else if (tableRows.length > 0) {
+      flushTable();
+    }
+
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+
+    if (trimmed === "---" || trimmed === "***") {
+      flushList();
+      out.push('<hr class="my-6 border-slate-200 dark:border-slate-800" />');
+      continue;
+    }
+
+    const h3 = trimmed.match(/^###\s+(.+)$/);
+    if (h3) {
+      flushList();
+      out.push(`<h3 class="text-lg font-bold mt-6 mb-2 text-slate-900 dark:text-slate-100">${renderInlineMarkdownToHtml(escapeHtml(h3[1]))}</h3>`);
+      continue;
+    }
+    const h2 = trimmed.match(/^##\s+(.+)$/);
+    if (h2) {
+      flushList();
+      out.push(`<h2 class="text-xl font-bold mt-8 mb-3 text-slate-900 dark:text-slate-100 pb-2 border-b border-slate-200 dark:border-slate-800">${renderInlineMarkdownToHtml(escapeHtml(h2[1]))}</h2>`);
+      continue;
+    }
+    const h1 = trimmed.match(/^#\s+(.+)$/);
+    if (h1) {
+      flushList();
+      out.push(`<h1 class="text-2xl font-extrabold mt-4 mb-4 text-slate-900 dark:text-white">${renderInlineMarkdownToHtml(escapeHtml(h1[1]))}</h1>`);
+      continue;
+    }
+
+    if (trimmed.startsWith("> ")) {
+      flushList();
+      out.push(`<blockquote class="border-l-4 border-sky-500 pl-4 py-1.5 my-3 bg-sky-50/50 dark:bg-sky-950/20 text-slate-700 dark:text-slate-300 italic text-sm rounded-r">${renderInlineMarkdownToHtml(escapeHtml(trimmed.slice(2)))}</blockquote>`);
+      continue;
+    }
+
+    const ulMatch = trimmed.match(/^[-*]\s+(.+)$/);
+    if (ulMatch) {
+      if (listType !== "ul") {
+        flushList();
+        listType = "ul";
+        out.push('<ul class="my-3 ml-5 list-disc space-y-1.5 text-slate-700 dark:text-slate-300 text-[15px] leading-relaxed">');
+      }
+      out.push(`<li>${renderInlineMarkdownToHtml(escapeHtml(ulMatch[1]))}</li>`);
+      continue;
+    }
+
+    const olMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
+    if (olMatch) {
+      if (listType !== "ol") {
+        flushList();
+        listType = "ol";
+        out.push('<ol class="my-3 ml-5 list-decimal space-y-1.5 text-slate-700 dark:text-slate-300 text-[15px] leading-relaxed">');
+      }
+      out.push(`<li>${renderInlineMarkdownToHtml(escapeHtml(olMatch[1]))}</li>`);
+      continue;
+    }
+
+    flushList();
+    out.push(`<p class="my-3 text-slate-700 dark:text-slate-300 text-[15px] leading-relaxed">${renderInlineMarkdownToHtml(escapeHtml(trimmed))}</p>`);
+  }
+
+  flushList();
+  flushTable();
+  if (inCode && codeLines.length > 0) {
+    out.push(`<pre class="my-4 p-4 rounded-xl bg-slate-950 text-slate-100 font-mono text-xs overflow-x-auto"><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+  }
+
+  return out.join("\n");
+}
+
+export function generateVisualReportHtml(job: ResearchJob): string {
+  const title = job.query || "Deep Research Report";
+  const dateStr = new Date(job.completed_at || job.started_at).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+  const durationStr = `${job.stats.duration_seconds}s`;
+  const bodyHtml = markdownToSafeHtml(job.report_markdown);
+
+  const tocItems = job.sub_questions
+    .map(
+      (q, idx) => `
+    <div class="py-1.5 px-3 text-xs text-slate-600 dark:text-slate-400 rounded bg-slate-50 dark:bg-slate-800/50 truncate">
+      ${idx + 1}. ${escapeHtml(q)}
+    </div>
+  `
+    )
+    .join("");
+
+  const sourcesHtml = job.sources
+    .map(
+      (s, idx) => `
+    <div id="source-${idx + 1}" class="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-700 transition-all flex items-start gap-3">
+      <span class="w-6 h-6 rounded-lg bg-sky-100 dark:bg-sky-900 text-sky-700 dark:text-sky-300 font-bold text-xs flex items-center justify-center shrink-0">
+        ${idx + 1}
+      </span>
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-2">
+          <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="font-medium text-sm text-slate-900 dark:text-slate-100 hover:text-sky-600 dark:hover:text-sky-400 truncate flex-1">
+            ${escapeHtml(s.title || s.url)}
+          </a>
+          ${typeof s.relevance === "number" ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">${s.relevance}% match</span>` : ""}
+        </div>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-3">${escapeHtml(s.snippet || s.summary || "Live web source.")}</p>
+        <div class="flex items-center gap-3 mt-2 text-[11px] text-slate-400">
+          <span>${escapeHtml(s.domain || "web")}</span>
+          <span>•</span>
+          <span>${escapeHtml(s.provider || job.search_provider || "Web")}</span>
+        </div>
+      </div>
+    </div>
+  `
+    )
+    .join("");
+
+  const totalFindings = job.findings.length;
+  const groundedFindings = job.findings.filter((f) => Boolean(f.source_url)).length;
+  const corroborationPct =
+    totalFindings > 0 ? Math.round((groundedFindings / totalFindings) * 100) : job.sources.length > 0 ? 100 : 0;
+  const corroborationLabel = totalFindings > 0 || job.sources.length > 0 ? `${corroborationPct}%` : "N/A";
+
+  const findingsHtml = job.findings
+    .map(
+      (f) => `
+    <tr class="border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
+      <td class="py-3 px-4 text-xs font-semibold text-slate-900 dark:text-slate-100">
+        <span class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 inline-block">${escapeHtml(f.topic)}</span>
+      </td>
+      <td class="py-3 px-4 text-xs text-slate-700 dark:text-slate-300 font-medium">
+        ${escapeHtml(f.claim)}
+      </td>
+      <td class="py-3 px-4 text-xs">
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl text-[10px] font-semibold ${
+          f.type === "verified"
+            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+            : f.type === "contrasting"
+              ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+              : f.type === "emerging"
+                ? "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300"
+                : "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+        }">
+          ${f.type === "verified" ? "Verified" : f.type === "contrasting" ? "Tradeoff" : f.type === "emerging" ? "Emerging" : "Metric"}
+        </span>
+      </td>
+      <td class="py-3 px-4 text-xs text-slate-500 dark:text-slate-400">
+        ${
+          f.source_url
+            ? `<a href="${escapeHtml(f.source_url)}" target="_blank" rel="noopener noreferrer" class="text-sky-600 dark:text-sky-400 hover:underline truncate max-w-[160px] inline-block">${escapeHtml(f.source_title || f.source_url)}</a>`
+            : `<span>${escapeHtml(f.source_title || "Multi-source synthesis")}</span>`
+        }
+      </td>
+    </tr>
+  `
+    )
+    .join("");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeHtml(title)} - Deep Research Report</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'media' };</script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: white !important; color: black !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen font-sans antialiased selection:bg-sky-500 selection:text-white">
+  <header class="no-print sticky top-0 z-30 backdrop-blur-md bg-white/80 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center text-sm font-bold">DR</div>
+      <div class="min-w-0">
+        <h1 class="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[320px] md:max-w-md">${escapeHtml(title)}</h1>
+        <p class="text-[11px] text-slate-400">Deep Research • ${escapeHtml(job.stats.model_used || "Gemini")} • ${dateStr}</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <button onclick="window.print()" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 transition">Print / PDF</button>
+    </div>
+  </header>
+
+  <div class="relative bg-gradient-to-b from-sky-500/10 via-slate-50 to-transparent dark:from-sky-950/30 dark:via-slate-950 dark:to-transparent border-b border-slate-200 dark:border-slate-800 pt-10 pb-8 px-6">
+    <div class="max-w-5xl mx-auto">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+        <span class="px-2.5 py-0.5 rounded-xl text-xs font-bold uppercase tracking-wider bg-slate-900 text-white">${escapeHtml(job.category.toUpperCase())}</span>
+        <span class="text-xs text-slate-500 dark:text-slate-400">${dateStr}</span>
+      </div>
+      <h1 class="text-3xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tight leading-tight mb-6">${escapeHtml(title)}</h1>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="text-[11px] font-semibold text-slate-400 uppercase">Sources</div>
+          <div class="text-2xl font-black text-slate-900 dark:text-white mt-1">${job.sources.length}</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="text-[11px] font-semibold text-slate-400 uppercase">Rounds</div>
+          <div class="text-2xl font-black text-slate-900 dark:text-white mt-1">${job.stats.rounds_executed} <span class="text-xs text-slate-400 font-normal">/ ${job.max_rounds}</span></div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="text-[11px] font-semibold text-slate-400 uppercase">Claims</div>
+          <div class="text-2xl font-black text-slate-900 dark:text-white mt-1">${job.findings.length}</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="text-[11px] font-semibold text-slate-400 uppercase">Duration</div>
+          <div class="text-2xl font-black text-slate-900 dark:text-white mt-1">${durationStr}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="max-w-5xl mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8">
+    <aside class="no-print lg:col-span-4 space-y-6">
+      <div class="sticky top-20 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">Research Angles</h3>
+        <div class="space-y-1.5">${tocItems}</div>
+        <div class="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div class="flex items-center justify-between text-xs font-semibold mb-1">
+            <span>Source Attribution</span>
+            <span class="text-emerald-500">${corroborationLabel}</span>
+          </div>
+          <div class="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-xl overflow-hidden">
+            <div class="bg-emerald-500 h-full rounded-xl" style="width: ${corroborationPct}%"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="lg:col-span-8 space-y-10">
+      <section id="report-body-text" class="bg-white dark:bg-slate-900 p-6 md:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        ${bodyHtml}
+      </section>
+
+      <section class="space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-bold text-slate-900 dark:text-white">Evidence Matrix</h2>
+          <span class="text-xs text-slate-400">${job.findings.length} claims</span>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <th class="py-2.5 px-4">Topic</th>
+                  <th class="py-2.5 px-4">Claim</th>
+                  <th class="py-2.5 px-4">Type</th>
+                  <th class="py-2.5 px-4">Source</th>
+                </tr>
+              </thead>
+              <tbody>${findingsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-bold text-slate-900 dark:text-white">Sources (${job.sources.length})</h2>
+        </div>
+        <div class="grid grid-cols-1 gap-3">${sourcesHtml}</div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>`;
+}
+
+// -------------------------------------------------------------------
+// Live Multi-Provider Web Search & Page Reader
+// -------------------------------------------------------------------
+function extractHostname(urlStr: string): string {
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./, "");
+  } catch {
+    return "web";
+  }
+}
+
+function stripHtmlTags(raw: string): string {
+  return String(raw || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function scoreSourceRelevance(source: { title: string; snippet?: string; url: string }, query: string, cfg: ResearchEngineConfig): number {
+  const tokens = query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 3);
+  const hay = `${source.title} ${source.snippet || ""} ${source.url}`.toLowerCase();
+  let matches = 0;
+  for (const tok of tokens) {
+    if (hay.includes(tok)) matches++;
+  }
+  const base = tokens.length > 0 ? 58 + Math.round((matches / tokens.length) * 34) : 72;
+  const domain = extractHostname(source.url);
+  const allowBoost = cfg.domainAllowlist.some((d) => domain.includes(d.toLowerCase())) ? 7 : 0;
+  return Math.min(99, Math.max(52, base + allowBoost));
+}
+
+function buildCompactSearchQuery(text: string): string {
+  const stop = new Set([
+    "what", "how", "why", "when", "where", "which", "does", "do", "is", "are", "the",
+    "and", "or", "for", "with", "that", "this", "from", "into", "between", "versus",
+    "compare", "comparing", "analyze", "impact", "terms", "specific", "advantages",
+  ]);
+  const words = text
+    .replace(/[^\w\s.-]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !stop.has(w.toLowerCase()));
+  return (words.slice(0, 7).join(" ") || text.slice(0, 80)).trim();
+}
+
+async function fetchJsonWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 6000): Promise<any | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchTextWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 6000): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchTavily(query: string, apiKey: string, depth: "basic" | "advanced"): Promise<ResearchSource[]> {
+  if (!apiKey) return [];
+  const data = await fetchJsonWithTimeout(
+    "https://api.tavily.com/search",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: apiKey,
+        query,
+        search_depth: depth,
+        max_results: 6,
+      }),
+    },
+    8000
+  );
+  if (!Array.isArray(data?.results)) return [];
+  return data.results
+    .filter((r: any) => r?.url)
+    .map((r: any) => ({
+      title: String(r.title || r.url),
+      url: String(r.url),
+      snippet: String(r.content || "").slice(0, 420),
+      domain: extractHostname(String(r.url)),
+      provider: "Tavily",
+      relevance: typeof r.score === "number" ? Math.min(99, Math.round(r.score * 100)) : 88,
+    }));
+}
+
+async function searchBrave(query: string, apiKey: string): Promise<ResearchSource[]> {
+  if (!apiKey) return [];
+  const data = await fetchJsonWithTimeout(
+    `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=6`,
+    {
+      headers: {
+        Accept: "application/json",
+        "X-Subscription-Token": apiKey,
+      },
+    },
+    8000
+  );
+  const items = data?.web?.results;
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter((r: any) => r?.url)
+    .map((r: any) => ({
+      title: String(r.title || r.url),
+      url: String(r.url),
+      snippet: stripHtmlTags(String(r.description || "")).slice(0, 420),
+      domain: extractHostname(String(r.url)),
+      provider: "Brave Search",
+      publishedDate: r.age || undefined,
+    }));
+}
+
+async function searchExa(query: string, apiKey: string): Promise<ResearchSource[]> {
+  if (!apiKey) return [];
+  const data = await fetchJsonWithTimeout(
+    "https://api.exa.ai/search",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey },
+      body: JSON.stringify({ query, numResults: 6, contents: { text: { maxCharacters: 600 } } }),
+    },
+    8000
+  );
+  if (!Array.isArray(data?.results)) return [];
+  return data.results
+    .filter((r: any) => r?.url)
+    .map((r: any) => ({
+      title: String(r.title || r.url),
+      url: String(r.url),
+      snippet: String(r.text || "").slice(0, 420),
+      domain: extractHostname(String(r.url)),
+      provider: "Exa",
+    }));
+}
+
+async function searchWikipedia(query: string): Promise<ResearchSource[]> {
+  const compact = buildCompactSearchQuery(query);
+  const data = await fetchJsonWithTimeout(
+    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(compact)}&format=json&srlimit=4&origin=*`,
+    { headers: { "User-Agent": "AgentForge-Research/2.1" } },
+    5500
+  );
+  const hits = data?.query?.search;
+  if (!Array.isArray(hits)) return [];
+  return hits.map((h: any) => {
+    const title = String(h.title || "Wikipedia Article");
+    const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, "_"))}`;
+    return {
+      title: `${title} — Wikipedia`,
+      url,
+      snippet: stripHtmlTags(String(h.snippet || "")).slice(0, 380),
+      domain: "en.wikipedia.org",
+      provider: "Wikipedia",
+      publishedDate: h.timestamp ? String(h.timestamp).slice(0, 10) : undefined,
+    };
+  });
+}
+
+async function searchHackerNews(query: string): Promise<ResearchSource[]> {
+  const compact = buildCompactSearchQuery(query);
+  const data = await fetchJsonWithTimeout(
+    `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(compact)}&tags=story&hitsPerPage=5`,
+    { headers: { "User-Agent": "AgentForge-Research/2.1" } },
+    5500
+  );
+  const hits = data?.hits;
+  if (!Array.isArray(hits)) return [];
+  return hits
+    .filter((h: any) => h?.url || h?.objectID)
+    .map((h: any) => {
+      const url = String(h.url || `https://news.ycombinator.com/item?id=${h.objectID}`);
+      return {
+        title: String(h.title || url),
+        url,
+        snippet: stripHtmlTags(String(h.story_text || `Community engineering discussion (${h.points || 0} points, ${h.num_comments || 0} comments).`)).slice(0, 380),
+        domain: extractHostname(url),
+        provider: "HN Web Index",
+        publishedDate: h.created_at ? String(h.created_at).slice(0, 10) : undefined,
+      };
+    });
+}
+
+async function searchOpenAlex(query: string): Promise<ResearchSource[]> {
+  const compact = buildCompactSearchQuery(query);
+  const data = await fetchJsonWithTimeout(
+    `https://api.openalex.org/works?search=${encodeURIComponent(compact)}&per-page=4&select=id,title,doi,publication_year,primary_location,cited_by_count`,
+    { headers: { "User-Agent": "AgentForge-Research/2.1" } },
+    6000
+  );
+  const works = data?.results;
+  if (!Array.isArray(works)) return [];
+  return works
+    .filter((w: any) => w?.title && (w?.doi || w?.primary_location?.landing_page_url || w?.id))
+    .map((w: any) => {
+      const url = String(w.doi || w.primary_location?.landing_page_url || w.id);
+      return {
+        title: String(w.title),
+        url,
+        snippet: `Peer-reviewed / academic work (${w.publication_year || "n.d."}, ${w.cited_by_count || 0} citations).`,
+        domain: extractHostname(url),
+        provider: "OpenAlex",
+        publishedDate: w.publication_year ? String(w.publication_year) : undefined,
+      };
+    });
+}
+
+async function searchStackOverflow(query: string): Promise<ResearchSource[]> {
+  const compact = buildCompactSearchQuery(query);
+  const data = await fetchJsonWithTimeout(
+    `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(compact)}&site=stackoverflow&pagesize=4`,
+    { headers: { "User-Agent": "AgentForge-Research/2.1" } },
+    5500
+  );
+  const items = data?.items;
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter((i: any) => i?.link && i?.title)
+    .map((i: any) => ({
+      title: stripHtmlTags(String(i.title)),
+      url: String(i.link),
+      snippet: `Stack Overflow (${i.score || 0} score, ${i.answer_count || 0} answers): tags ${(i.tags || []).slice(0, 4).join(", ")}`,
+      domain: "stackoverflow.com",
+      provider: "StackExchange",
+    }));
+}
+
+async function searchArxiv(query: string): Promise<ResearchSource[]> {
+  const compact = buildCompactSearchQuery(query);
+  const xml = await fetchTextWithTimeout(
+    `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(compact)}&start=0&max_results=3`,
+    { headers: { "User-Agent": "AgentForge-Research/2.1" } },
+    6000
+  );
+  if (!xml) return [];
+  const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)];
+  const out: ResearchSource[] = [];
+  for (const m of entries) {
+    const block = m[1];
+    const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+    const idMatch = block.match(/<id>([\s\S]*?)<\/id>/i);
+    const summaryMatch = block.match(/<summary>([\s\S]*?)<\/summary>/i);
+    const pubMatch = block.match(/<published>([\s\S]*?)<\/published>/i);
+    if (titleMatch && idMatch) {
+      const url = idMatch[1].trim();
+      out.push({
+        title: titleMatch[1].replace(/\s+/g, " ").trim(),
+        url,
+        snippet: (summaryMatch?.[1] || "").replace(/\s+/g, " ").trim().slice(0, 420),
+        domain: "arxiv.org",
+        provider: "arXiv",
+        publishedDate: pubMatch?.[1]?.slice(0, 10),
+      });
+    }
+  }
+  return out;
+}
+
+async function searchDuckDuckGoInstant(query: string): Promise<ResearchSource[]> {
+  const compact = buildCompactSearchQuery(query);
+  const data = await fetchJsonWithTimeout(
+    `https://api.duckduckgo.com/?q=${encodeURIComponent(compact)}&format=json&no_html=1&skip_disambig=1`,
+    { headers: { "User-Agent": "AgentForge-Research/2.1" } },
+    5000
+  );
+  if (!data) return [];
+  const out: ResearchSource[] = [];
+  if (data.AbstractURL && data.AbstractText) {
+    out.push({
+      title: String(data.Heading || data.AbstractSource || "DuckDuckGo Summary"),
+      url: String(data.AbstractURL),
+      snippet: String(data.AbstractText).slice(0, 420),
+      domain: extractHostname(String(data.AbstractURL)),
+      provider: "DuckDuckGo IA",
+    });
+  }
+  if (Array.isArray(data.RelatedTopics)) {
+    for (const rt of data.RelatedTopics.slice(0, 3)) {
+      if (rt?.FirstURL && rt?.Text) {
+        out.push({
+          title: String(rt.Text).split(" - ")[0].slice(0, 100),
+          url: String(rt.FirstURL),
+          snippet: String(rt.Text).slice(0, 320),
+          domain: extractHostname(String(rt.FirstURL)),
+          provider: "DuckDuckGo IA",
+        });
+      }
+    }
+  }
+  return out;
+}
+
+async function fetchReadablePageSummary(url: string, timeoutMs = 5500): Promise<string | null> {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  if (/arxiv\.org\/abs\//i.test(url) || /en\.wikipedia\.org\/wiki\//i.test(url)) {
+    // arXiv already returns full abstract; for Wikipedia use summary REST endpoint
+    if (/en\.wikipedia\.org\/wiki\//i.test(url)) {
+      const slug = url.split("/wiki/")[1]?.split("#")[0];
+      if (slug) {
+        const wikiData = await fetchJsonWithTimeout(
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`,
+          { headers: { "User-Agent": "AgentForge-Research/2.1" } },
+          4500
+        );
+        if (wikiData?.extract) {
+          return String(wikiData.extract).slice(0, 1200);
+        }
+      }
+    }
+    return null;
+  }
+
+  // Try direct lightweight HTML fetch first
+  const directHtml = await fetchTextWithTimeout(
+    url,
+    { headers: { "User-Agent": "Mozilla/5.0 (compatible; AgentForge-Research/2.1)", Accept: "text/html,text/plain" } },
+    timeoutMs
+  );
+  if (directHtml && !/cf-browser-verification|captcha|just a moment/i.test(directHtml)) {
+    const cleaned = stripHtmlTags(directHtml);
+    if (cleaned.length >= 220) {
+      return cleaned.slice(0, 1400);
+    }
+  }
+
+  // Fallback to Jina Reader for clean article extraction
+  const jinaText = await fetchTextWithTimeout(
+    `https://r.jina.ai/${url}`,
+    { headers: { "User-Agent": "AgentForge-Research/2.1", Accept: "text/plain" } },
+    timeoutMs
+  );
+  if (jinaText && jinaText.length >= 160 && !/"code":40[13]|AuthenticationRequiredError/i.test(jinaText)) {
+    const stripped = jinaText
+      .replace(/^Title:.*\n/im, "")
+      .replace(/^URL Source:.*\n/im, "")
+      .replace(/^Markdown Content:\s*/im, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (stripped.length >= 140) {
+      return stripped.slice(0, 1400);
+    }
+  }
+  return null;
+}
+
+async function performLiveMultiSourceSearch(
+  query: string,
+  provider: string,
+  category: ResearchJob["category"],
+  cfg: ResearchEngineConfig
+): Promise<ResearchSource[]> {
+  const tasks: Array<Promise<ResearchSource[]>> = [];
+
+  const tavilyKey = cfg.tavilyApiKey || process.env.TAVILY_API_KEY || "";
+  const braveKey = cfg.braveApiKey || process.env.BRAVE_API_KEY || "";
+  const exaKey = cfg.exaApiKey || process.env.EXA_API_KEY || "";
+
+  if (provider.includes("Tavily") && tavilyKey) {
+    tasks.push(searchTavily(query, tavilyKey, cfg.searchDepth));
+  } else if (provider.includes("Brave") && braveKey) {
+    tasks.push(searchBrave(query, braveKey));
+  }
+  if (exaKey) {
+    tasks.push(searchExa(query, exaKey));
+  }
+
+  // Always run fast open-web live knowledge & engineering sources in parallel
+  tasks.push(searchHackerNews(query));
+  tasks.push(searchWikipedia(query));
+  tasks.push(searchDuckDuckGoInstant(query));
+
+  if (category === "howto" || category === "comparison" || category === "general") {
+    tasks.push(searchStackOverflow(query));
+  }
+  if (category === "general" || category === "factcheck" || category === "comparison" || cfg.searchDepth === "advanced") {
+    tasks.push(searchOpenAlex(query));
+    tasks.push(searchArxiv(query));
+  }
+
+  const settled = await Promise.allSettled(tasks);
+  const raw: ResearchSource[] = [];
+  for (const r of settled) {
+    if (r.status === "fulfilled" && Array.isArray(r.value)) {
+      raw.push(...r.value);
+    }
+  }
+
+  const seen = new Set<string>();
+  const blocked = new Set(cfg.domainBlocklist.map((d) => d.toLowerCase()));
+  const filtered: ResearchSource[] = [];
+
+  for (const s of raw) {
+    const url = (s.url || "").trim();
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    const normUrl = url.replace(/#.*$/, "");
+    if (seen.has(normUrl)) continue;
+    const domain = s.domain || extractHostname(url);
+    if (blocked.has(domain.toLowerCase())) continue;
+    seen.add(normUrl);
+    filtered.push({
+      ...s,
+      url: normUrl,
+      domain,
+      relevance: s.relevance ?? scoreSourceRelevance(s, query, cfg),
+    });
+  }
+
+  filtered.sort((a, b) => (b.relevance || 0) - (a.relevance || 0));
+  const strong = filtered.filter((s) => (s.relevance || 0) >= 64);
+  const pool = strong.length >= 3 ? strong : filtered;
+  const top = pool.slice(0, cfg.searchDepth === "advanced" ? 6 : 4);
+
+  // Enrich top 2 results with full readable summaries in parallel
+  await Promise.allSettled(
+    top.slice(0, 2).map(async (src) => {
+      if ((src.summary || src.snippet || "").length >= 260) return;
+      const extracted = await fetchReadablePageSummary(src.url, Math.min(8000, cfg.extractionTimeout * 1000));
+      if (extracted) {
+        src.summary = extracted;
+        if (!src.snippet || src.snippet.length < 140) {
+          src.snippet = extracted.slice(0, 340);
+        }
+      }
+    })
+  );
+
+  return top;
+}
+
+// -------------------------------------------------------------------
+// Resilient Gemini + Fallback Model Execution
+// -------------------------------------------------------------------
+const CANDIDATE_RESEARCH_MODELS = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+const MODEL_COOLDOWN_UNTIL = new Map<string, number>();
+
+function isModelCooling(modelName: string): boolean {
+  const until = MODEL_COOLDOWN_UNTIL.get(modelName);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    MODEL_COOLDOWN_UNTIL.delete(modelName);
+    return false;
+  }
+  return true;
+}
+
+function markModelCooldown(modelName: string, durationMs = 60_000) {
+  MODEL_COOLDOWN_UNTIL.set(modelName, Date.now() + durationMs);
+}
+
+interface ModelCallResult {
+  text: string;
+  groundingChunks?: any[];
+  modelUsed: string;
+  groundingBlocked?: boolean;
+}
+
+function isQuotaOrTransientError(err: any): { isRateLimit: boolean; isTransient: boolean; isKeyFatal: boolean; msg: string } {
+  const msg = String(err?.message || err || "");
+  const status = err?.status || err?.code;
+  const isKeyFatal =
+    status === 401 ||
+    status === 403 ||
+    /API_KEY_INVALID|PERMISSION_DENIED|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(msg);
+  const isRateLimit =
+    status === 429 || /429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(msg);
+  const isTransient =
+    status === 503 || status === 500 || status === 502 || /503|UNAVAILABLE|high demand|timed out|ECONNRESET/i.test(msg);
+  return { isRateLimit, isTransient, isKeyFatal, msg };
+}
+
+function safeExtractJson<T = any>(rawText: string): T | null {
+  const cleaned = String(rawText || "")
+    .replace(/```json\s*/gi, "")
+    .replace(/```\s*/g, "")
+    .trim();
+  if (!cleaned) return null;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const objMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (objMatch) {
+      try {
+        return JSON.parse(objMatch[0]) as T;
+      } catch {}
+    }
+    const arrMatch = cleaned.match(/\[[\s\S]*\]/);
+    if (arrMatch) {
+      try {
+        return JSON.parse(arrMatch[0]) as T;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+async function callResearchModel(params: {
+  ai: GoogleGenAI | null | undefined;
+  prompt: string;
+  preferredModel?: string;
+  useGoogleSearch?: boolean;
+  responseSchema?: any;
+  timeoutMs?: number;
+  job?: ResearchJob;
+}): Promise<ModelCallResult | null> {
+  const { ai, prompt, preferredModel, useGoogleSearch = false, responseSchema, timeoutMs = 24000, job } = params;
+  const normalizedPreferred = preferredModel ? normalizeGeminiModel(preferredModel) : undefined;
+  const isNonGemini =
+    preferredModel &&
+    (preferredModel.startsWith("agentrouter:") ||
+      preferredModel.startsWith("venice-") ||
+      preferredModel.startsWith("abliteration-"));
+
+  // Try user's custom non-Gemini model first if explicitly selected (and not requiring Google Search tool)
+  if (isNonGemini && !useGoogleSearch && preferredModel) {
+    try {
+      const text = await executeUniversalModelCompletion({ model: preferredModel, prompt });
+      if (text && text.trim()) {
+        return { text: text.trim(), modelUsed: preferredModel };
+      }
+    } catch (err: any) {
+      if (job) {
+        appendActivity(job, "model_switch", `Custom model ${preferredModel} unavailable (${err?.message || err}); falling back to Gemini.`);
+      }
+    }
+  }
+
+  let groundingBlocked = false;
+
+  if (ai) {
+    const allModels = Array.from(
+      new Set([...(normalizedPreferred ? [normalizedPreferred] : []), ...CANDIDATE_RESEARCH_MODELS])
+    );
+    const healthyModels = allModels.filter((m) => !isModelCooling(m));
+    const orderedModels = healthyModels.length > 0 ? [...healthyModels, ...allModels.filter((m) => isModelCooling(m))] : allModels;
+
+    // Pass 1: try each model once (immediately failing over on 503/429 and caching cooldown); Pass 2 only if all failed transiently
+    for (let pass = 0; pass < 2; pass++) {
+      let sawTransient = false;
+      for (const modelName of orderedModels) {
+        if (job && (job.status as string) === "cancelled") return null;
+        if (pass === 0 && isModelCooling(modelName) && healthyModels.length > 0) continue;
+
+        try {
+          if (job) {
+            appendActivity(job, "model", `Querying ${modelName}${useGoogleSearch ? " (Google Search Grounding)" : ""}...`);
+          }
+
+          const config: Record<string, any> = {};
+          if (useGoogleSearch) {
+            config.tools = [{ googleSearch: {} }];
+          } else if (responseSchema) {
+            config.responseMimeType = "application/json";
+            config.responseSchema = responseSchema;
+          }
+
+          const apiCall = ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            ...(Object.keys(config).length > 0 ? { config } : {}),
+          });
+
+          let timeoutId: any;
+          const timeoutPromise = new Promise<null>((resolve) => {
+            timeoutId = setTimeout(() => resolve(null), timeoutMs);
+          });
+          const response = await Promise.race([apiCall, timeoutPromise]);
+          clearTimeout(timeoutId);
+
+          if (response && response.text && response.text.trim()) {
+            MODEL_COOLDOWN_UNTIL.delete(modelName);
+            const chunks = (response as any).candidates?.[0]?.groundingMetadata?.groundingChunks;
+            return {
+              text: response.text.trim(),
+              groundingChunks: Array.isArray(chunks) ? chunks : undefined,
+              modelUsed: modelName,
+            };
+          }
+          sawTransient = true;
+          markModelCooldown(modelName, 45_000);
+          if (job) {
+            appendActivity(job, "model_switch", `${modelName} returned empty or timed out; switching model...`);
+          }
+        } catch (err: any) {
+          const info = isQuotaOrTransientError(err);
+          if (useGoogleSearch && (info.isRateLimit || info.isKeyFatal)) {
+            groundingBlocked = true;
+            if (job) {
+              appendActivity(
+                job,
+                "model_switch",
+                `Google Search Grounding quota/access unavailable on ${modelName}; switching to live open-web multi-source pipeline.`
+              );
+            }
+            return { text: "", modelUsed: modelName, groundingBlocked: true };
+          }
+          if (info.isKeyFatal) {
+            throw new Error("Gemini API key is invalid or lacks permission.");
+          }
+          if (info.isRateLimit || info.isTransient) {
+            sawTransient = true;
+            markModelCooldown(modelName, info.isRateLimit ? 60_000 : 45_000);
+            if (job) {
+              appendActivity(
+                job,
+                "model_switch",
+                `${modelName} ${info.isRateLimit ? "rate-limited (429)" : "busy (503)"}; switching to backup model...`
+              );
+            }
+            continue;
+          }
+          if (job) {
+            appendActivity(job, "model_switch", `${modelName} notice: ${info.msg.slice(0, 140)}`);
+          }
+        }
+      }
+
+      if (!sawTransient) break;
+      await new Promise((r) => setTimeout(r, 900));
+    }
+  }
+
+  // Final resilience fallback via shared llmService (only when not strictly requesting googleSearch tool)
+  if (!useGoogleSearch) {
+    try {
+      const text = await generateGeminiContent(prompt, preferredModel || "gemini-4-hydrogen", timeoutMs);
+      if (text && text.trim()) {
+        return { text: text.trim(), modelUsed: "fallback-router" };
+      }
+    } catch {
+      // let caller handle final failure cleanly
+    }
+  }
+
+  return groundingBlocked ? { text: "", modelUsed: "", groundingBlocked: true } : null;
+}
+
+export async function draftResearchPlan(
+  ai: GoogleGenAI | null | undefined,
+  query: string,
+  category = "general",
+  preferredModel?: string
+): Promise<string[]> {
+  const prompt = `Create a 5-step concise research plan (${category} inquiry) of non-overlapping investigative sub-questions for: "${query}".`;
+  const res = await callResearchModel({
+    ai,
+    prompt,
+    preferredModel,
+    useGoogleSearch: false,
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        sub_questions: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+      },
+      required: ["sub_questions"],
+    },
+    timeoutMs: 14000,
+  });
+  if (!res?.text) {
+    throw new Error("Model did not return a research plan.");
+  }
+  const parsed = safeExtractJson<any>(res.text);
+  const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.sub_questions) ? parsed.sub_questions : null;
+  if (arr) {
+    const clean = arr.map((s: any) => String(s || "").trim()).filter(Boolean);
+    if (clean.length >= 2) return clean;
+  }
+  const lines = res.text
+    .split("\n")
+    .map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, "").trim())
+    .filter((l) => l.length > 8)
+    .slice(0, 6);
+  if (lines.length >= 2) return lines;
+  throw new Error("Model did not return a valid research plan array.");
+}
+
 // -------------------------------------------------------------------
 // Research Engine Core Execution Pipeline
 // -------------------------------------------------------------------
@@ -467,35 +1287,42 @@ export async function startDeepResearch(params: {
   category?: "general" | "product" | "comparison" | "howto" | "factcheck";
   search_provider?: string;
   max_rounds?: number;
+  sub_questions?: string[];
   model?: string;
   owner?: string;
   ai?: GoogleGenAI | null;
 }): Promise<ResearchJob> {
+  const cfg = getResearchConfig();
   const jobId = `rp-${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 6)}`;
-  const rounds = Math.min(25, Math.max(3, params.max_rounds || 3));
+  const rounds = Math.min(25, Math.max(3, params.max_rounds || cfg.defaultRounds || 3));
   const category = params.category || "general";
-  const searchProvider = params.search_provider || "DuckDuckGo (Live Web)";
+  const searchProvider = params.search_provider || cfg.defaultSearchProvider || "DuckDuckGo (Live Web)";
   const owner = params.owner || "local";
+  const providedSubQuestions = Array.isArray(params.sub_questions)
+    ? params.sub_questions.map((s) => String(s || "").trim()).filter(Boolean)
+    : [];
 
   const job: ResearchJob = {
     id: jobId,
     query: params.query,
     category,
     search_provider: searchProvider,
+    model: params.model,
     max_rounds: rounds,
     current_round: 0,
     status: "planning",
     started_at: Date.now(),
     progress: {
       stage: "probing",
-      message: `Probing model and initializing ${searchProvider} multi-round research harness...`,
+      message: `Initializing ${searchProvider} research pipeline (${rounds} rounds)...`,
       percent: 5,
       round: 0,
       sources_count: 0,
+      findings_count: 0,
       queries_count: 0,
-      sub_questions: [],
+      sub_questions: providedSubQuestions,
     },
-    sub_questions: [],
+    sub_questions: providedSubQuestions,
     queries: [],
     sources: [],
     findings: [],
@@ -507,9 +1334,10 @@ export async function startDeepResearch(params: {
       queries_executed: 0,
       tokens_consumed: 0,
       search_provider: searchProvider,
+      model_used: params.model || "gemini-4-hydrogen",
     },
     activity_log: [
-      { time: Date.now(), type: "start", message: `Initialized deep research run for: "${params.query}"` },
+      { time: Date.now(), type: "start", message: `Initialized deep research run for: "${params.query.slice(0, 120)}"` },
     ],
     owner,
     archived: false,
@@ -517,339 +1345,490 @@ export async function startDeepResearch(params: {
 
   ACTIVE_JOBS.set(jobId, job);
 
-  // Run async research in background
-  executeResearchLoop(job, params.ai).catch((err) => {
+  executeResearchLoop(job, params.ai, cfg).catch((err) => {
     console.error("Deep research error for job", jobId, err);
+    const errMsg = `Research execution failed: ${err?.message || err}`;
     job.status = "error";
+    job.error = errMsg;
     job.progress.stage = "done";
-    job.progress.message = `Research execution failed: ${err.message || err}`;
-    broadcastJobProgress(jobId, { status: "error", error: String(err) });
+    job.progress.percent = 0;
+    job.progress.message = errMsg;
+    appendActivity(job, "error", errMsg);
+    broadcastJobProgress(jobId, { status: "error", final: true, error: errMsg, message: errMsg, activity_log: job.activity_log.slice(-12) });
   });
 
   return job;
 }
 
-const CANDIDATE_RESEARCH_MODELS = [
-  "gemini-4-hydrogen",
-  "gemini-3.1-flash-lite",
-];
-
-interface GeminiCallResult {
-  text: string;
-  groundingChunks?: any[];
-  modelUsed: string;
+function emitProgress(job: ResearchJob) {
+  broadcastJobProgress(job.id, {
+    ...job.progress,
+    status: job.status,
+    sub_questions: job.sub_questions,
+    sources_count: job.sources.length,
+    findings_count: job.findings.length,
+    latest_sources: job.sources.slice(-6),
+    activity_log: job.activity_log.slice(-12),
+  });
 }
 
-async function callGeminiWithAutoSwitch(
-  ai: GoogleGenAI | null | undefined,
-  prompt: string,
-  enableGrounding = false,
-  job?: ResearchJob
-): Promise<GeminiCallResult | null> {
-  if (!ai) return null;
-
-  for (const modelName of CANDIDATE_RESEARCH_MODELS) {
-    try {
-      if (job) {
-        job.activity_log.push({
-          time: Date.now(),
-          type: "model",
-          message: `Attempting generation via ${modelName}...`,
-        });
-      }
-
-      // 25-second timeout per call
-      const apiCall = ai.models.generateContent({
-        model: modelName,
-        contents: prompt,
-        ...(enableGrounding ? { config: { tools: [{ googleSearch: {} }] } } : {}),
-      });
-
-      let timeoutId: any;
-      const timeoutPromise = new Promise<null>((resolve) => {
-        timeoutId = setTimeout(() => resolve(null), 25000);
-      });
-
-      const response = await Promise.race([apiCall, timeoutPromise]);
-      clearTimeout(timeoutId);
-
-      if (response && response.text) {
-        const chunks = (response as any).candidates?.[0]?.groundingMetadata?.groundingChunks;
-        return {
-          text: response.text,
-          groundingChunks: Array.isArray(chunks) ? chunks : undefined,
-          modelUsed: modelName,
-        };
-      } else {
-        if (job) {
-          job.activity_log.push({
-            time: Date.now(),
-            type: "model_switch",
-            message: `⚠️ ${modelName} timed out or returned empty. Auto-switching to backup model...`,
-          });
-        }
-      }
-    } catch (err: any) {
-      const errStr = String(err);
-      const isRateLimit = errStr.includes("429") || errStr.includes("quota") || errStr.includes("RESOURCE_EXHAUSTED");
-      if (job) {
-        job.activity_log.push({
-          time: Date.now(),
-          type: "model_switch",
-          message: isRateLimit
-            ? `⚡ Rate limit hit on ${modelName} (429). Auto-switching to backup model...`
-            : `⚠️ ${modelName} notice: ${err.message || errStr}. Auto-switching model...`,
-        });
-      }
-    }
-  }
-
-  return null;
-}
-
-async function executeResearchLoop(job: ResearchJob, ai?: GoogleGenAI | null) {
+async function executeResearchLoop(job: ResearchJob, ai: GoogleGenAI | null | undefined, cfg: ResearchEngineConfig) {
   const startTime = Date.now();
   const q = job.query.trim();
 
-  if (!ai) {
-    const errorMsg = "GEMINI_API_KEY is not configured on the server. Deep Research requires a live Gemini API key.";
-    job.status = "error";
-    job.progress.stage = "done";
-    job.progress.percent = 0;
-    job.progress.message = errorMsg;
-    job.activity_log.push({ time: Date.now(), type: "error", message: errorMsg });
-    broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg });
-    return;
-  }
-
-  // STAGE 1: Planning & Sub-question decomposition (Iris 🎯 Query Architect)
+  // STAGE 1: Sub-question decomposition (reuse user's edited plan if provided!)
   job.status = "running";
-  job.progress.stage = "planning";
-  job.progress.percent = 12;
-  job.progress.message = "Iris 🎯 (Query Architect) is decomposing inquiry into strategic research angles...";
-  job.activity_log.push({ time: Date.now(), type: "plan", message: "Iris 🎯: Initialized multi-agent research plan" });
-  broadcastJobProgress(job.id, { ...job.progress, status: "running" });
+  let subQuestions: string[] = [...job.sub_questions];
 
-  let subQuestions: string[] = [];
-  const planPrompt = `You are Iris 🎯, Query Architect for the Deep Research engine.
-Decompose this research inquiry into 4 to 5 sharp, answerable, non-overlapping sub-questions:
-"${q}"
-Output ONLY a JSON array of strings. No markdown formatting outside the array.`;
+  if (subQuestions.length > 0) {
+    job.progress.stage = "planning";
+    job.progress.percent = 14;
+    job.progress.sub_questions = subQuestions;
+    job.progress.message = `Using ${subQuestions.length} configured research angles...`;
+    appendActivity(job, "plan", `Iris: Using ${subQuestions.length} planned research angles`);
+    emitProgress(job);
+  } else {
+    job.progress.stage = "planning";
+    job.progress.percent = 10;
+    job.progress.message = "Decomposing inquiry into non-overlapping research angles...";
+    appendActivity(job, "plan", "Iris: Decomposing inquiry into targeted research angles");
+    emitProgress(job);
 
-  const planResult = await callGeminiWithAutoSwitch(ai, planPrompt, false, job);
-  if (planResult && planResult.text) {
-    const match = planResult.text.match(/\[[\s\S]*\]/);
-    if (match) {
-      try {
-        const parsed = JSON.parse(match[0]);
-        if (Array.isArray(parsed)) {
-          subQuestions = parsed.map((s) => String(s || "").trim()).filter(Boolean);
-        }
-      } catch {}
+    const targetAngles = Math.min(6, Math.max(3, job.max_rounds));
+    const planPrompt = `Decompose this ${job.category} research inquiry into ${targetAngles} sharp, answerable, non-overlapping sub-questions for web search and technical analysis:
+"${q}"`;
+
+    const planResult = await callResearchModel({
+      ai,
+      prompt: planPrompt,
+      preferredModel: job.model,
+      useGoogleSearch: false,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          sub_questions: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+        },
+        required: ["sub_questions"],
+      },
+      timeoutMs: 22000,
+      job,
+    });
+
+    if (planResult?.text) {
+      if (planResult.modelUsed) job.stats.model_used = planResult.modelUsed;
+      const parsed = safeExtractJson<any>(planResult.text);
+      const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.sub_questions) ? parsed.sub_questions : null;
+      if (arr) {
+        subQuestions = arr.map((s: any) => String(s || "").trim()).filter(Boolean).slice(0, 8);
+      } else {
+        // Fallback line-based extraction if model returned bullet list
+        subQuestions = planResult.text
+          .split("\n")
+          .map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, "").trim())
+          .filter((l) => l.length > 10)
+          .slice(0, 6);
+      }
     }
+
+    if (subQuestions.length === 0) {
+      const errorMsg = "Unable to generate a research plan from any configured AI model. Check API key or try another model.";
+      job.status = "error";
+      job.error = errorMsg;
+      job.progress.stage = "done";
+      job.progress.percent = 0;
+      job.progress.message = errorMsg;
+      appendActivity(job, "error", errorMsg);
+      broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg, activity_log: job.activity_log.slice(-12) });
+      return;
+    }
+
+    job.sub_questions = subQuestions;
+    job.progress.sub_questions = subQuestions;
+    appendActivity(job, "plan", `Iris: Formulated ${subQuestions.length} investigative sub-questions`);
+    emitProgress(job);
   }
 
-  if (!subQuestions || subQuestions.length === 0) {
-    const errorMsg = "Iris 🎯 failed to decompose the inquiry via Gemini API. No research plan was produced.";
-    job.status = "error";
-    job.progress.stage = "done";
-    job.progress.message = errorMsg;
-    job.activity_log.push({ time: Date.now(), type: "error", message: errorMsg });
-    broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg });
-    return;
-  }
-
-  job.sub_questions = subQuestions;
-  job.progress.sub_questions = subQuestions;
-  job.activity_log.push({ time: Date.now(), type: "plan", message: `Iris 🎯: Formulated ${subQuestions.length} investigative sub-questions` });
-
-  // STAGE 2: Multi-Round Iterative Live Search Grounding (Radar 📡, Digger 📖, Clash ⚡ & Verify ✅)
+  // STAGE 2: Parallel Batched Multi-Round Search + Evidence Extraction
   const totalRounds = job.max_rounds;
   const collectedSources: ResearchSource[] = [];
   const seenUrls = new Set<string>();
   const collectedFindings: ResearchFinding[] = [];
   const roundSummaries: string[] = [];
+  let groundingQuotaBlocked = false;
+  const preferGoogleGrounding = job.search_provider.toLowerCase().includes("google");
 
+  // Build unique round queries (for rounds > subQuestions.length, focus on tradeoffs, edge cases, benchmarks & counter-evidence)
+  const roundQueries: string[] = [];
+  const angleModifiers = [
+    "quantitative benchmarks metrics data",
+    "architectural tradeoffs limitations edge cases",
+    "contradictions criticisms real-world production case studies",
+    "latest updates best practices recommendations",
+  ];
   for (let r = 1; r <= totalRounds; r++) {
-    if ((job.status as string) === "cancelled") return;
-    job.current_round = r;
-    job.stats.rounds_executed = r;
-    const subQ = subQuestions[(r - 1) % subQuestions.length];
+    if (r <= subQuestions.length) {
+      roundQueries.push(subQuestions[r - 1]);
+    } else {
+      const base = subQuestions[(r - 1) % subQuestions.length];
+      const mod = angleModifiers[(r - subQuestions.length - 1) % angleModifiers.length];
+      roundQueries.push(`${base} — focus on ${mod}`);
+    }
+  }
 
+  const concurrency = Math.min(2, Math.max(1, cfg.extractionConcurrency || 2));
+
+  for (let batchStart = 0; batchStart < totalRounds; batchStart += concurrency) {
+    if ((job.status as string) === "cancelled") return;
+    const batchIndices: number[] = [];
+    for (let offset = 0; offset < concurrency && batchStart + offset < totalRounds; offset++) {
+      batchIndices.push(batchStart + offset);
+    }
+
+    const firstRoundNum = batchIndices[0] + 1;
+    const lastRoundNum = batchIndices[batchIndices.length - 1] + 1;
+    job.current_round = lastRoundNum;
+    job.progress.round = lastRoundNum;
     job.progress.stage = "searching";
-    job.progress.round = r;
-    job.progress.percent = Math.round(15 + ((r - 0.5) / totalRounds) * 60);
-    job.progress.current_query = subQ;
-    job.progress.message = `Round ${r}/${totalRounds}: Searching live Google sources for "${subQ.slice(0, 48)}..."`;
-    job.queries.push(subQ);
-    job.stats.queries_executed++;
+    job.progress.current_query = roundQueries[batchIndices[0]];
+    job.progress.percent = Math.round(16 + (batchStart / totalRounds) * 60);
+    job.progress.message =
+      batchIndices.length > 1
+        ? `Rounds ${firstRoundNum}-${lastRoundNum}/${totalRounds}: Searching live sources & reading pages in parallel...`
+        : `Round ${firstRoundNum}/${totalRounds}: Searching live sources for "${roundQueries[batchIndices[0]].slice(0, 52)}..."`;
 
-    job.activity_log.push({
-      time: Date.now(),
-      type: "search",
-      message: `Radar 📡: Executing grounded search ${r}/${totalRounds} for "${subQ.slice(0, 60)}"`,
-    });
-    broadcastJobProgress(job.id, { ...job.progress, status: "running" });
+    for (const idx of batchIndices) {
+      const rq = roundQueries[idx];
+      job.queries.push(rq);
+      job.stats.queries_executed++;
+      job.progress.queries_count = job.queries.length;
+      appendActivity(job, "search", `Radar: Round ${idx + 1}/${totalRounds} querying "${rq.slice(0, 65)}"`);
+    }
+    emitProgress(job);
 
-    const roundPrompt = `Research this specific sub-question thoroughly using live web search:
+    // Execute batch in parallel with slight stagger to avoid burst 429s
+    const batchResults = await Promise.all(
+      batchIndices.map(async (idx, staggerIdx) => {
+        if (staggerIdx > 0) {
+          await new Promise((res) => setTimeout(res, staggerIdx * 280));
+        }
+        if ((job.status as string) === "cancelled") return null;
+
+        const rNum = idx + 1;
+        const subQ = roundQueries[idx];
+
+        // 1) Live multi-source web search + page reading
+        const webSources = await performLiveMultiSourceSearch(subQ, job.search_provider, job.category, cfg);
+
+        // 2) Optional Google Search Grounding when selected and not quota-blocked
+        let groundingRes: ModelCallResult | null = null;
+        if (preferGoogleGrounding && !groundingQuotaBlocked && ai) {
+          groundingRes = await callResearchModel({
+            ai,
+            prompt: `Research this sub-question using live Google Search and summarize specific facts, numbers, and caveats:\nMain Inquiry: "${q}"\nSub-question: "${subQ}"`,
+            preferredModel: job.model,
+            useGoogleSearch: true,
+            timeoutMs: 22000,
+            job,
+          });
+          if (groundingRes?.groundingBlocked) {
+            groundingQuotaBlocked = true;
+          }
+        }
+
+        const localRoundSources: ResearchSource[] = [...webSources];
+        if (groundingRes?.groundingChunks?.length) {
+          for (const chunk of groundingRes.groundingChunks) {
+            const uri = chunk?.web?.uri;
+            if (!uri) continue;
+            const title = chunk?.web?.title || uri;
+            const domain = extractHostname(uri);
+            if (!localRoundSources.some((s) => s.url === uri)) {
+              localRoundSources.push({
+                title,
+                url: uri,
+                domain,
+                provider: "Google Search",
+                snippet: `Google Search grounded source for "${subQ.slice(0, 70)}".`,
+                relevance: 91,
+              });
+            }
+          }
+        }
+
+        // Deduplicate into global source registry and build local index mapping
+        const indexedForPrompt: Array<{ globalIndex: number; src: ResearchSource }> = [];
+        for (const src of localRoundSources) {
+          const existingIdx = collectedSources.findIndex((s) => s.url === src.url);
+          if (existingIdx >= 0) {
+            if (src.summary && !collectedSources[existingIdx].summary) {
+              collectedSources[existingIdx].summary = src.summary;
+            }
+            indexedForPrompt.push({ globalIndex: existingIdx + 1, src: collectedSources[existingIdx] });
+          } else {
+            seenUrls.add(src.url);
+            collectedSources.push(src);
+            indexedForPrompt.push({ globalIndex: collectedSources.length, src });
+          }
+        }
+
+        // If grounding already produced rich text, analyze/extract structured findings; otherwise synthesize from retrieved web evidence + model knowledge
+        const evidenceContext = indexedForPrompt
+          .map(({ globalIndex, src }) => {
+            const excerpt = src.summary || src.snippet || "Web reference";
+            return `[${globalIndex}] ${src.title} (${src.url})\nExcerpt: ${excerpt.slice(0, 900)}`;
+          })
+          .join("\n\n");
+
+        const extractPrompt = `You are Sift & Verify, analytical researchers investigating:
 Main Inquiry: "${q}"
-Sub-question #${r}: "${subQ}"
+Category: ${job.category}
+Round ${rNum}/${totalRounds} Angle: "${subQ}"
 
-Provide concise, factual findings with specific numbers, dates, or technical details, and list the key verifiable claims.`;
+${groundingRes?.text ? `Live Search Grounding Notes:\n${groundingRes.text.slice(0, 2500)}\n\n` : ""}${
+          evidenceContext
+            ? `Retrieved Live Web Evidence:\n${evidenceContext}\n\n`
+            : "Note: External search returned limited passages for this specific sub-query; rely only on well-established technical facts and clearly mark uncertainty.\n\n"
+        }Produce:
+1. "summary": A dense, factual synthesis paragraph (120-220 words) answering this angle with specific metrics, versions, dates, or tradeoffs, citing sources inline using [number] from the list above whenever supported.
+2. "claims": 2 to 3 crisp, verifiable atomic findings extracted for our Evidence Matrix.`;
 
-    const roundRes = await callGeminiWithAutoSwitch(ai, roundPrompt, true, job);
+        const analysisRes = await callResearchModel({
+          ai,
+          prompt: extractPrompt,
+          preferredModel: job.model,
+          useGoogleSearch: false,
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              summary: { type: Type.STRING },
+              claims: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    claim: { type: Type.STRING },
+                    type: { type: Type.STRING },
+                    confidence: { type: Type.NUMBER },
+                    source_number: { type: Type.INTEGER },
+                  },
+                  required: ["claim", "type", "confidence"],
+                },
+              },
+            },
+            required: ["summary", "claims"],
+          },
+          timeoutMs: 26000,
+          job,
+        });
+
+        let summaryText = groundingRes?.text || "";
+        const extractedClaims: ResearchFinding[] = [];
+
+        if (analysisRes?.text) {
+          if (analysisRes.modelUsed) job.stats.model_used = analysisRes.modelUsed;
+          const parsed = safeExtractJson<{
+            summary?: string;
+            claims?: Array<{ claim?: string; type?: string; confidence?: number; source_number?: number }>;
+          }>(analysisRes.text);
+
+          if (parsed?.summary) {
+            summaryText = parsed.summary.trim();
+          } else if (!summaryText) {
+            summaryText = analysisRes.text.trim();
+          }
+
+          if (Array.isArray(parsed?.claims)) {
+            for (const c of parsed.claims.slice(0, 3)) {
+              const claimStr = String(c?.claim || "").trim();
+              if (!claimStr) continue;
+              const rawType = String(c?.type || "verified").toLowerCase();
+              const normType: ResearchFinding["type"] =
+                rawType.includes("stat") || rawType.includes("metric")
+                  ? "statistic"
+                  : rawType.includes("contrast") || rawType.includes("trade")
+                    ? "contrasting"
+                    : rawType.includes("emerg")
+                      ? "emerging"
+                      : "verified";
+              const srcNum = typeof c?.source_number === "number" ? c.source_number : indexedForPrompt[0]?.globalIndex;
+              const matchedSrc = srcNum && srcNum >= 1 && srcNum <= collectedSources.length
+                ? collectedSources[srcNum - 1]
+                : localRoundSources[0];
+              const conf = typeof c?.confidence === "number" ? Math.min(0.99, Math.max(0.4, c.confidence > 1 ? c.confidence / 100 : c.confidence)) : matchedSrc ? 0.86 : 0.72;
+              extractedClaims.push({
+                topic: subQ.split(/[?:—]/)[0].trim().slice(0, 52),
+                claim: claimStr,
+                source_title: matchedSrc?.title || "Model Technical Analysis",
+                source_url: matchedSrc?.url || "",
+                confidence: Number(conf.toFixed(2)),
+                type: normType,
+              });
+            }
+          }
+        }
+
+        if (extractedClaims.length === 0 && summaryText) {
+          const primarySrc = localRoundSources[0];
+          extractedClaims.push({
+            topic: subQ.slice(0, 52),
+            claim: summaryText.replace(/\s+/g, " ").trim().slice(0, 260),
+            source_title: primarySrc?.title || "Model Technical Analysis",
+            source_url: primarySrc?.url || "",
+            confidence: primarySrc ? 0.82 : 0.68,
+            type: "verified",
+          });
+        }
+
+        return {
+          rNum,
+          subQ,
+          summaryText,
+          extractedClaims,
+          roundSourceCount: localRoundSources.length,
+        };
+      })
+    );
+
     if ((job.status as string) === "cancelled") return;
 
-    const roundSources: ResearchSource[] = [];
-    if (roundRes?.groundingChunks && roundRes.groundingChunks.length > 0) {
-      roundRes.groundingChunks.forEach((chunk: any, cIdx: number) => {
-        const uri = chunk?.web?.uri;
-        if (!uri) return;
-        const title = chunk?.web?.title || uri;
-        let domain = "web";
-        try {
-          domain = new URL(uri).hostname.replace(/^www\./, "");
-        } catch {}
-        const src: ResearchSource = {
-          title,
-          url: uri,
-          domain,
-          snippet: `Live Google Search grounding result from Round ${r} for "${subQ.slice(0, 60)}"`,
-        };
-        roundSources.push(src);
-        if (!seenUrls.has(uri)) {
-          seenUrls.add(uri);
-          collectedSources.push(src);
-        }
-      });
+    for (const res of batchResults) {
+      if (!res) continue;
+      job.stats.rounds_executed = Math.max(job.stats.rounds_executed, res.rNum);
+      if (res.summaryText) {
+        roundSummaries.push(`### Round ${res.rNum}: ${res.subQ}\n${res.summaryText}`);
+      }
+      if (res.extractedClaims.length > 0) {
+        collectedFindings.push(...res.extractedClaims);
+      }
+      appendActivity(
+        job,
+        res.summaryText ? "read" : "warning",
+        res.summaryText
+          ? `Digger & Verify: Round ${res.rNum} extracted ${res.extractedClaims.length} claims from ${res.roundSourceCount} live sources`
+          : `Round ${res.rNum}: No analytical summary generated.`
+      );
     }
 
     job.sources = collectedSources;
+    job.findings = collectedFindings;
     job.stats.sources_scanned = collectedSources.length;
     job.progress.sources_count = collectedSources.length;
-
-    if (roundRes && roundRes.text) {
-      roundSummaries.push(`### Round ${r}: ${subQ}\n${roundRes.text}`);
-      const primarySrc = roundSources[0];
-      const findingTypes: Array<"verified" | "contrasting" | "statistic" | "emerging"> = ["verified", "statistic", "contrasting", "emerging"];
-      collectedFindings.push({
-        topic: subQ.slice(0, 48),
-        claim: roundRes.text.replace(/\s+/g, " ").trim().slice(0, 260),
-        confidence: primarySrc ? 0.9 : 0.65,
-        source_title: primarySrc?.title || "Gemini Grounded Search",
-        source_url: primarySrc?.url || "",
-        type: findingTypes[(r - 1) % findingTypes.length],
-      });
-      job.findings = collectedFindings;
-
-      job.progress.stage = "analyzing";
-      job.progress.message = `Round ${r}/${totalRounds}: Extracted ${roundSources.length} live sources (${collectedSources.length} unique total).`;
-      job.activity_log.push({
-        time: Date.now(),
-        type: "read",
-        message: `Digger 📖: Retrieved ${roundSources.length} grounded web sources in Round ${r}`,
-      });
-    } else {
-      job.activity_log.push({
-        time: Date.now(),
-        type: "warning",
-        message: `Round ${r}/${totalRounds}: Grounded search returned no text.`,
-      });
-    }
-
-    broadcastJobProgress(job.id, { ...job.progress, status: "running" });
+    job.progress.findings_count = collectedFindings.length;
+    job.progress.stage = "analyzing";
+    job.progress.percent = Math.round(18 + (Math.min(totalRounds, batchStart + concurrency) / totalRounds) * 62);
+    job.progress.message = `Completed ${job.stats.rounds_executed}/${totalRounds} rounds · ${collectedSources.length} sources · ${collectedFindings.length} claims`;
+    emitProgress(job);
   }
 
   if ((job.status as string) === "cancelled") return;
 
-  // STAGE 3: Report Synthesis with Live Google Search Grounding & Auto Model Switch (Stitch 🧵 Report Assembler)
-  job.progress.stage = "writing";
-  job.progress.percent = 88;
-  job.progress.message = "Stitch 🧵 (Report Assembler) synthesizing multi-round findings into cited executive report...";
-  job.activity_log.push({ time: Date.now(), type: "write", message: "Stitch 🧵: Assembling editorial sections, evidence table, and live citations" });
-  broadcastJobProgress(job.id, { ...job.progress, status: "running" });
-
-  const sourcesListText = collectedSources
-    .map((s, idx) => `[${idx + 1}] ${s.title} — ${s.url}`)
-    .join("\n");
-
-  const synthPrompt = `You are the Deep Research engine.
-Synthesize an authoritative, executive-level technical research report on:
-"${q}"
-
-Sub-questions investigated:
-${subQuestions.map((s, i) => `${i + 1}. ${s}`).join("\n")}
-
-Round Research Findings:
-${roundSummaries.join("\n\n").slice(0, 12000)}
-
-Retrieved Grounded Sources:
-${sourcesListText || "(Use live Google Search grounding to verify facts)"}
-
-Format the output in clean Markdown with:
-# Executive Summary
-## 1. Key Quantitative Signals & Benchmarks
-## 2. Core Architectural Tradeoffs & Constraints
-## 3. Disagreements & Unresolved Industry Debates
-## 4. Strategic Recommendations & Action Plan
-
-Use inline citations like [1], [2], [3] matching the grounded evidence.
-Make it dense with facts, structured, precise, and executive-ready.`;
-
-  let synthesisMarkdown = "";
-  const synthResult = await callGeminiWithAutoSwitch(ai, synthPrompt, true, job);
-  if (synthResult && synthResult.text) {
-    synthesisMarkdown = synthResult.text;
-    if (synthResult.groundingChunks && synthResult.groundingChunks.length > 0) {
-      synthResult.groundingChunks.forEach((chunk: any) => {
-        if (chunk.web?.uri && !seenUrls.has(chunk.web.uri)) {
-          seenUrls.add(chunk.web.uri);
-          const uri = chunk.web.uri;
-          const title = chunk.web.title || uri;
-          let domain = "web";
-          try {
-            domain = new URL(uri).hostname.replace(/^www\./, "");
-          } catch {}
-          collectedSources.push({
-            title,
-            url: uri,
-            domain,
-            snippet: `Direct live Google Search Grounded reference for "${q}".`,
-          });
-        }
-      });
-      job.sources = collectedSources;
-      job.stats.sources_scanned = collectedSources.length;
-    }
-  }
-
-  if (!synthesisMarkdown || synthesisMarkdown.trim().length < 100) {
-    const errorMsg = "Report synthesis did not produce a valid response from Gemini. Check GEMINI_API_KEY and network connectivity.";
+  if (roundSummaries.length === 0 && collectedSources.length === 0) {
+    const errorMsg = "All research rounds failed to gather findings or reach AI models. Please check API configuration and retry.";
     job.status = "error";
+    job.error = errorMsg;
     job.progress.stage = "done";
     job.progress.percent = 0;
     job.progress.message = errorMsg;
-    job.activity_log.push({ time: Date.now(), type: "error", message: errorMsg });
-    broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg });
+    appendActivity(job, "error", errorMsg);
+    broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg, activity_log: job.activity_log.slice(-12) });
+    return;
+  }
+
+  // STAGE 3: Executive Report Synthesis (Stitch 🧵)
+  job.progress.stage = "writing";
+  job.progress.percent = 88;
+  job.progress.message = "Stitch synthesizing multi-round evidence into cited executive report...";
+  appendActivity(job, "write", "Stitch: Assembling structured report, tradeoff analysis, and citations");
+  emitProgress(job);
+
+  const sourcesListText = collectedSources
+    .map((s, idx) => `[${idx + 1}] ${s.title} (${s.domain || "web"}) — ${s.url}`)
+    .join("\n");
+
+  const categoryInstructions: Record<ResearchJob["category"], string> = {
+    general: "Include a clear executive overview, quantitative benchmarks, architectural tradeoffs, open debates, and actionable next steps.",
+    comparison: "Include a concise Markdown comparison table contrasting the options across key dimensions (performance, DX, ecosystem, scale, caveats) plus clear selection guidance.",
+    product: "Evaluate product capabilities, pricing/licensing signals, strengths, limitations, and fit-for-purpose recommendations.",
+    howto: "Provide a clear step-by-step implementation architecture, prerequisites, common pitfalls, and verification checkpoints.",
+    factcheck: "Assess each key claim explicitly (Supported / Disputed / Nuanced), highlight primary evidence, and separate consensus from unverified claims.",
+  };
+
+  const synthPrompt = `You are Stitch, Lead Technical Research Editor.
+Synthesize an authoritative, dense, executive-ready research report answering:
+"${q}"
+
+Category Guidance (${job.category}): ${categoryInstructions[job.category]}
+
+Sub-questions Investigated:
+${subQuestions.map((s, i) => `${i + 1}. ${s}`).join("\n")}
+
+Multi-Round Research Evidence:
+${roundSummaries.join("\n\n").slice(0, 14000)}
+
+Retrieved & Verified Sources:
+${sourcesListText || "(Synthesize carefully from the multi-round findings above; do not fabricate URLs.)"}
+
+Required Markdown Structure:
+# Executive Summary
+## 1. Key Findings & Quantitative Signals
+## 2. Architecture, Tradeoffs & Constraints
+## 3. Disagreements, Limitations & Open Questions
+## 4. Practical Recommendations & Action Plan
+
+Rules:
+- Cite sources inline as [1], [2], etc. ONLY using numbers that exist in the Retrieved & Verified Sources list above.
+- Be concrete, specific, and concise—avoid filler or meta commentary.`;
+
+  let synthesisMarkdown = "";
+  const synthResult = await callResearchModel({
+    ai,
+    prompt: synthPrompt,
+    preferredModel: job.model,
+    useGoogleSearch: false,
+    timeoutMs: 35000,
+    job,
+  });
+
+  if (synthResult?.text) {
+    synthesisMarkdown = synthResult.text.trim();
+    if (synthResult.modelUsed) job.stats.model_used = synthResult.modelUsed;
+  }
+
+  // Fallback assembly ONLY from real roundSummaries if synthesis call itself hit a transient failure after successful rounds
+  if ((!synthesisMarkdown || synthesisMarkdown.length < 100) && roundSummaries.length > 0) {
+    synthesisMarkdown = `# Executive Summary\n\nCompiled multi-round research findings for **${q}** across ${collectedSources.length} retrieved sources.\n\n## Round-by-Round Findings\n\n${roundSummaries.join("\n\n")}`;
+  }
+
+  if (!synthesisMarkdown || synthesisMarkdown.trim().length < 80) {
+    const errorMsg = "Report synthesis did not produce a valid response. Check model API connectivity and try again.";
+    job.status = "error";
+    job.error = errorMsg;
+    job.progress.stage = "done";
+    job.progress.percent = 0;
+    job.progress.message = errorMsg;
+    appendActivity(job, "error", errorMsg);
+    broadcastJobProgress(job.id, { status: "error", final: true, error: errorMsg, message: errorMsg, activity_log: job.activity_log.slice(-12) });
     return;
   }
 
   job.report_markdown = synthesisMarkdown;
   job.completed_at = Date.now();
   job.stats.duration_seconds = Math.max(1, Math.round((job.completed_at - startTime) / 1000));
-  job.stats.tokens_consumed = Math.round(synthesisMarkdown.length * 1.35) + collectedSources.length * 280;
+  job.stats.tokens_consumed = Math.round((synthesisMarkdown.length + roundSummaries.join("").length) * 0.32) + collectedSources.length * 140;
 
   job.status = "done";
   job.progress.stage = "done";
   job.progress.percent = 100;
-  job.progress.message = `Deep Research complete. ${collectedSources.length} live grounded sources across ${totalRounds} rounds in ${job.stats.duration_seconds}s.`;
-  job.activity_log.push({
-    time: Date.now(),
-    type: "complete",
-    message: `Mission finished: Report synthesized with ${collectedSources.length} grounded web sources.`,
-  });
+  job.progress.message = `Complete: ${collectedSources.length} sources · ${collectedFindings.length} claims · ${job.stats.duration_seconds}s`;
+  appendActivity(
+    job,
+    "complete",
+    `Mission complete: Synthesized report (${collectedFindings.length} claims, ${collectedSources.length} sources) in ${job.stats.duration_seconds}s.`
+  );
 
-  // Persist to disk: data/deep_research/<jobId>.json
   try {
     const filePath = path.join(DATA_DIR, `${job.id}.json`);
     fs.writeFileSync(filePath, JSON.stringify(job, null, 2), "utf-8");
@@ -862,9 +1841,11 @@ Make it dense with facts, structured, precise, and executive-ready.`;
     final: true,
     progress: job.progress,
     stats: job.stats,
+    sub_questions: job.sub_questions,
     report: job.report_markdown,
     sources: job.sources,
     findings: job.findings,
+    activity_log: job.activity_log.slice(-20),
   });
 }
 
@@ -885,7 +1866,8 @@ export function cancelResearchJob(id: string): boolean {
     job.status = "cancelled";
     job.progress.stage = "done";
     job.progress.message = "Research cancelled by user.";
-    broadcastJobProgress(id, { status: "cancelled", final: true });
+    appendActivity(job, "cancelled", "Research cancelled by user.");
+    broadcastJobProgress(id, { status: "cancelled", final: true, message: "Research cancelled by user." });
     return true;
   }
   return false;
@@ -914,7 +1896,7 @@ export function listResearchLibrary(search?: string, sort = "recent", limit = 50
   const results: any[] = [];
   try {
     if (!fs.existsSync(DATA_DIR)) return [];
-    const files = fs.readdirSync(DATA_DIR).filter((f) => f.endsWith(".json"));
+    const files = fs.readdirSync(DATA_DIR).filter((f) => f.endsWith(".json") && f !== "config.json");
     for (const f of files) {
       try {
         const fullPath = path.join(DATA_DIR, f);
@@ -928,6 +1910,7 @@ export function listResearchLibrary(search?: string, sort = "recent", limit = 50
           query: data.query || "Untitled Research",
           category: data.category || "general",
           source_count: (data.sources || []).length,
+          findings_count: (data.findings || []).length,
           status: data.status || "done",
           duration: `${data.stats?.duration_seconds || 12}s`,
           rounds: data.stats?.rounds_executed || 3,
@@ -937,7 +1920,7 @@ export function listResearchLibrary(search?: string, sort = "recent", limit = 50
           thumbnail: data.sources?.[0]?.image || "",
           search_provider: data.search_provider || "DuckDuckGo",
         });
-      } catch (err) {
+      } catch {
         // skip corrupt files
       }
     }
@@ -945,7 +1928,6 @@ export function listResearchLibrary(search?: string, sort = "recent", limit = 50
     console.warn("Error reading library:", e);
   }
 
-  // Sorting
   if (sort === "recent") {
     results.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0));
   } else if (sort === "sources") {

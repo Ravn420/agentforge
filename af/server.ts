@@ -12,6 +12,8 @@ import { crewTasksConnectorsRouter } from "./src/server/routes/crewTasksConnecto
 import { clawMediaAuditRouter } from "./src/server/routes/clawMediaAuditRoutes";
 import { androidReforgeRouter } from "./src/server/routes/androidReforgeRoutes";
 import { designStudioRouter } from "./src/server/routes/designStudioRoutes";
+import { terminalRouter } from "./src/server/routes/terminalRoutes";
+import { previewRouter } from "./src/server/routes/previewRoutes";
 
 async function startServer() {
   const app = express();
@@ -26,6 +28,19 @@ async function startServer() {
   app.use(clawMediaAuditRouter);
   app.use(androidReforgeRouter);
   app.use(designStudioRouter);
+  app.use(terminalRouter);
+  app.use(previewRouter);
+
+  // Catch-all for unhandled /api/* routes to return JSON 404 instead of HTML fallback
+  app.use("/api/*", (req, res) => {
+    res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.baseUrl || req.path}` });
+  });
+
+  // JSON error handler for API routes
+  app.use("/api", (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error("API error handler caught:", err);
+    res.status(err.status || 500).json({ error: err?.message || "Internal server error" });
+  });
 
   const serverRoot = path.dirname(fileURLToPath(import.meta.url));
   const distDir = path.join(serverRoot, "dist");

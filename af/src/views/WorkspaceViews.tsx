@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import api, { type ChatMessage, type ClawFile, type TaskItem } from "../api";
+import api, { type ChatSession, type ClawFile, type TaskItem } from "../api";
 import { ConnectorIcon } from "../ConnectorIcon";
 import { CONNECTOR_GROUPS, type AuthTarget } from "../data/catalog";
 import { ICONS } from "../components/Icons";
@@ -427,42 +427,80 @@ export const ClawView: React.FC<ClawViewProps> = ({
 export interface HistoryViewProps {
   onBack: () => void;
   onOpenSidebar: () => void;
-  chatMessages: ChatMessage[];
+  chatSessions: ChatSession[];
   activeChatId: string | null;
   openChat: (id: string) => void;
+  deleteChatSession: (id: string) => void;
+  onNewTask: () => void;
 }
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   onBack,
   onOpenSidebar,
-  chatMessages,
+  chatSessions,
   activeChatId,
   openChat,
+  deleteChatSession,
+  onNewTask,
 }) => {
   return (
     <div className="absolute inset-0 z-[15] bg-white flex flex-col">
       <StatusBar />
-      <SubHeader title="Chat history" onBack={onBack} onOpenSidebar={onOpenSidebar} />
+      <SubHeader
+        title="Chat history"
+        onBack={onBack}
+        onOpenSidebar={onOpenSidebar}
+        action={
+          <button
+            type="button"
+            onClick={onNewTask}
+            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+          >
+            + New
+          </button>
+        }
+      />
 
       <div className="flex-1 overflow-y-auto px-4 py-4">
-        {chatMessages.length > 0 ? (
+        {chatSessions.length > 0 ? (
           <div className="rounded-xl border border-gray-200 divide-y divide-gray-100 overflow-hidden bg-white">
-            <button
-              type="button"
-              onClick={() => openChat(activeChatId || `chat-${Date.now()}`)}
-              className="w-full text-left px-4 py-3 flex items-center justify-between gap-3 hover:bg-gray-50 transition-colors cursor-pointer"
-            >
-              <div className="min-w-0">
-                <div className="text-[13.5px] font-medium text-gray-900 truncate">
-                  {chatMessages.find((m) => m.role === "user")?.content?.slice(0, 60) ||
-                    "Current Conversation"}
+            {chatSessions.map((session) => {
+              const isActive = session.id === activeChatId;
+              return (
+                <div
+                  key={session.id}
+                  className="flex items-center justify-between gap-2 px-4 py-3 hover:bg-gray-50 transition-colors"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openChat(session.id)}
+                    className="min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13.5px] font-medium text-gray-900 truncate">
+                        {session.title || "Untitled Task"}
+                      </span>
+                      {isActive && (
+                        <span className="text-[10.5px] font-medium text-blue-600 shrink-0">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11.5px] text-gray-500 mt-0.5 tabular-nums">
+                      {session.messages.length} {session.messages.length === 1 ? "message" : "messages"}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteChatSession(session.id)}
+                    className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+                    aria-label={`Delete ${session.title}`}
+                  >
+                    {ICONS.close}
+                  </button>
                 </div>
-                <div className="text-[11.5px] text-gray-500 mt-0.5 tabular-nums">
-                  {chatMessages.length} messages
-                </div>
-              </div>
-              <span className="text-gray-400 shrink-0">{ICONS.chevronRight}</span>
-            </button>
+              );
+            })}
           </div>
         ) : (
           <div className="py-12 text-center border border-dashed border-gray-200 rounded-xl text-[13px] text-gray-400">

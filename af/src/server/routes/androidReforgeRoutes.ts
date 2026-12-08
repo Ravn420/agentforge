@@ -482,16 +482,19 @@ androidReforgeRouter.post("/api/android-reforge/sign", async (req, res) => {
 androidReforgeRouter.get("/api/android-reforge/download/:filename", (req, res) => {
   try {
     const filename = path.basename(String(req.params.filename || ""));
-    if (!filename || filename === "." || filename === ".." || !/^[A-Za-z0-9._-]+\.apk$/i.test(filename)) {
-      return res.status(400).send("Invalid APK name.");
+    if (!filename || filename === "." || filename === ".." || !/^[A-Za-z0-9._-]+\.(?:apk|zip)$/i.test(filename)) {
+      return res.status(400).send("Invalid package name.");
     }
     const filePath = path.join(APK_OUTPUT_DIR, filename);
     if (!path.resolve(filePath).startsWith(path.resolve(APK_OUTPUT_DIR) + path.sep) || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-      return res.status(404).send("Requested APK package not found on server.");
+      return res.status(404).send("Requested package not found on server.");
     }
 
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    res.setHeader("Content-Type", "application/vnd.android.package-archive");
+    res.setHeader(
+      "Content-Type",
+      filename.toLowerCase().endsWith(".zip") ? "application/zip" : "application/vnd.android.package-archive"
+    );
     const stat = fs.statSync(filePath);
     res.setHeader("Content-Length", stat.size);
 
@@ -1275,3 +1278,290 @@ ${reportData.modificationLog.length ? reportData.modificationLog.map((m: any) =>
     res.status(500).json({ success: false, error: err.message || "Report failed" });
   }
 });
+
+androidReforgeRouter.post("/api/android-reforge/export-android-project", async (req, res) => {
+  try {
+    const rawUrl = String(req.body?.appUrl || "").trim();
+    const targetUrl = /^https?:\/\//i.test(rawUrl)
+      ? rawUrl
+      : "https://ais-pre-2a2fxv5lmln5iaonrglnsb-884646001329.asia-southeast1.run.app";
+
+    const safeAppName = "AgentForge";
+    const packageId = "com.agentforge.app";
+    const outputZipName = "AgentForge_Android_APK_Project.zip";
+    const outputZipPath = path.join(APK_OUTPUT_DIR, outputZipName);
+    fs.mkdirSync(APK_OUTPUT_DIR, { recursive: true });
+
+    const zip = new AdmZip();
+
+    zip.addFile(
+      "settings.gradle",
+      Buffer.from(`pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "${safeAppName}"
+include ':app'
+`, "utf8")
+    );
+
+    zip.addFile(
+      "build.gradle",
+      Buffer.from(`plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}
+`, "utf8")
+    );
+
+    zip.addFile(
+      "gradle.properties",
+      Buffer.from(`org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+android.enableJetifier=true
+`, "utf8")
+    );
+
+    zip.addFile(
+      "app/build.gradle",
+      Buffer.from(`plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace '${packageId}'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "${packageId}"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+        buildConfigField "String", "APP_URL", "\\"${targetUrl.replace(/"/g, '\\"')}\\""
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
+`, "utf8")
+    );
+
+    zip.addFile(
+      "app/src/main/AndroidManifest.xml",
+      Buffer.from(`<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.NoActionBar"
+        android:usesCleartextTraffic="true">
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+`, "utf8")
+    );
+
+    zip.addFile(
+      "app/src/main/res/values/strings.xml",
+      Buffer.from(`<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">${safeAppName}</string>
+</resources>
+`, "utf8")
+    );
+
+    zip.addFile(
+      "app/src/main/java/com/agentforge/app/MainActivity.java",
+      Buffer.from(`package ${packageId};
+
+import android.annotation.SuppressLint;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+    private WebView webView;
+    private ValueCallback<Uri[]> filePathCallback;
+
+    private final ActivityResultLauncher<Intent> fileChooserLauncher =
+        registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (filePathCallback == null) return;
+            Uri[] results = null;
+            if (result.getResultCode() == RESULT_OK && result.getData() != null && result.getData().getData() != null) {
+                results = new Uri[]{result.getData().getData()};
+            }
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+        });
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        webView = new WebView(this);
+        setContentView(webView);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setAllowFileAccess(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+
+        webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = callback;
+                try {
+                    fileChooserLauncher.launch(params.createIntent());
+                    return true;
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    return false;
+                }
+            }
+        });
+
+        webView.loadUrl(BuildConfig.APP_URL);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+}
+`, "utf8")
+    );
+
+    zip.addFile(
+      ".github/workflows/build-apk.yml",
+      Buffer.from(`name: Build Installable Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgentForge-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+`, "utf8")
+    );
+
+    zip.addFile(
+      "README.md",
+      Buffer.from(`# AgentForge Android APK Wrapper
+
+Target App URL: ${targetUrl}
+
+## Option 1: Build APK with GitHub Actions (No Android Studio Needed)
+1. Push this folder to a GitHub repository.
+2. Open the **Actions** tab and run **Build Installable Android APK**.
+3. Download the \`AgentForge-debug-apk\` artifact and install the \`.apk\` on your Android device.
+
+## Option 2: Build Locally with Android Studio / Gradle
+1. Open this folder in **Android Studio**.
+2. Go to **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
+3. Or run \`gradle assembleDebug\` (output in \`app/build/outputs/apk/debug/app-debug.apk\`).
+`, "utf8")
+    );
+
+    const iconCandidates = [
+      path.join(process.cwd(), "public", "pwa-512x512.png"),
+      path.join(process.cwd(), "af", "public", "pwa-512x512.png"),
+    ];
+    const iconPath = iconCandidates.find((p) => fs.existsSync(p));
+    if (iconPath) {
+      zip.addFile("app/src/main/res/mipmap-xxxhdpi/ic_launcher.png", fs.readFileSync(iconPath));
+    }
+
+    zip.writeZip(outputZipPath);
+    const stat = fs.statSync(outputZipPath);
+
+    res.json({
+      success: true,
+      filename: outputZipName,
+      downloadUrl: `/api/android-reforge/download/${encodeURIComponent(outputZipName)}`,
+      sizeBytes: stat.size,
+      formattedSize: `${(stat.size / 1024).toFixed(1)} KB`,
+      targetUrl,
+      message: "Generated buildable Android Gradle APK project (.zip).",
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || "Failed to export Android project" });
+  }
+});
+
+

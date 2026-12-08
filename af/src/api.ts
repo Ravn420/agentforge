@@ -1,14 +1,35 @@
 import type {
+  DesignAvailableModel,
   DesignDocument,
   DesignKitId,
   DesignNode,
+  DesignPage,
   DesignVariables,
   DesignViewport,
+  ProjectDesignScanResult,
 } from "./shared/figmaTypes";
+import type { DesignCorpusEntry, DesignIntegrityAudit } from "./utils/figmaLayoutEngine";
+import {
+  executeAgentRouterInBrowser,
+  getStoredAgentRouterBaseUrl,
+  getStoredAgentRouterKey,
+  getStoredAgentRouterLiveModels,
+  normalizeAgentRouterOrigin,
+  sanitizeAgentRouterApiKey,
+  verifyAgentRouterInBrowser,
+} from "./utils/agentRouterClient";
 
 export interface ChatMessage {
   role: string;
   content: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface BrainstormMessage {
@@ -112,27 +133,53 @@ export interface ClawFile {
   isArchive?: boolean;
 }
 
+class ApiError extends Error {
+  status: number;
+  data: any;
+  constructor(message: string, status: number, data: any) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
+
 /** Shared JSON HTTP helper. */
 async function requestJson<T = any>(url: string, init?: RequestInit, fallbackMsg?: string): Promise<T> {
   const res = await fetch(url, init);
   const text = await res.text();
   let data: any = {};
-  if (text) {
+  let parsedJsonOk = !text.trim();
+  if (text.trim()) {
     try {
       data = JSON.parse(text);
+      parsedJsonOk = true;
     } catch {
       data = {};
+      parsedJsonOk = false;
     }
   }
   if (!res.ok) {
     const detail = data?.error || data?.message;
     if (detail) {
-      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+      throw new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail), res.status, data);
     }
     if (fallbackMsg) {
-      throw new Error(`${fallbackMsg} (HTTP ${res.status})`);
+      throw new ApiError(`${fallbackMsg} (HTTP ${res.status})`, res.status, data);
     }
-    throw new Error(text ? `HTTP ${res.status}: ${text.slice(0, 300)}` : `HTTP ${res.status}`);
+    throw new ApiError(text ? `HTTP ${res.status}: ${text.slice(0, 300)}` : `HTTP ${res.status}`, res.status, data);
+  }
+  if (!parsedJsonOk) {
+    if (res.ok) {
+      return {
+        reply: text,
+        error: `Unexpected non-JSON response from ${url}: ${text.replace(/\s+/g, " ").slice(0, 140)}`,
+      } as unknown as T;
+    }
+    throw new ApiError(
+      `Unexpected non-JSON response from ${url}: ${text.replace(/\s+/g, " ").slice(0, 140)}`,
+      res.status,
+      { raw: text.slice(0, 300) }
+    );
   }
   return data as T;
 }
@@ -184,25 +231,90 @@ function xhrRawUpload<T = any>(url: string, file: File, onProgress?: (percent: n
 
 export const api = {
   async reply(history: ChatMessage[], modelId?: string): Promise<string> {
-    const data = await requestJson<{ reply?: string }>(
-      "/api/chat/reply",
-      jsonPost({ history, model: modelId }),
-      "Request failed"
-    );
-    const text = typeof data?.reply === "string" ? data.reply.trim() : "";
-    if (!text) throw new Error("The model returned an empty reply.");
-    return text;
+    const isAr =
+      typeof modelId === "string" &&
+      (modelId === "agentrouter" ||
+        modelId.startsWith("agentrouter:") ||
+        modelId.startsWith("agentrouter/"));
+    if (isAr) {
+      const customOrigin = getStoredAgentRouterBaseUrl();
+      const storedKey = getStoredAgentRouterKey();
+      if (storedKey && customOrigin !== "https://agentrouter.org") {
+        try {
+          const browserReply = await executeAgentRouterInBrowser({
+            model: modelId,
+            messages: history,
+            apiKey: storedKey,
+            baseUrl: customOrigin,
+          });
+          return browserReply.text;
+        } catch (browserErr: any) {
+          const msg = String(browserErr?.message || "");
+          const isCorsOrClientErr =
+            browserErr instanceof TypeError ||
+            /failed to fetch|networkerror|load failed|unauthorized client|waf/i.test(msg);
+          if (!isCorsOrClientErr) {
+            throw browserErr;
+          }
+          // Fall through to server /api/chat/reply if browser CORS/client check blocks relay
+        }
+      }
+    }
+    try {
+      const data = await requestJson<{ reply?: string; wafBlocked?: boolean; error?: string }>(
+        "/api/chat/reply",
+        jsonPost({ history, model: modelId }),
+        "Request failed"
+      );
+      if (isAr && data?.wafBlocked) {
+        const key = getStoredAgentRouterKey();
+        if (key) {
+          const browserReply = await executeAgentRouterInBrowser({
+            model: modelId,
+            messages: history,
+            apiKey: key,
+            baseUrl: getStoredAgentRouterBaseUrl(),
+          });
+          return browserReply.text;
+        }
+        throw new Error(data.error || "AgentRouter API key is missing.");
+      }
+      const text = typeof data?.reply === "string" ? data.reply.trim() : "";
+      if (!text) throw new Error("The model returned an empty reply.");
+      return text;
+    } catch (err: any) {
+      if (isAr && (err?.data?.wafBlocked || err?.status === 403 || err?.status === 502 || err?.status === 503)) {
+        const key = getStoredAgentRouterKey();
+        if (key) {
+          const browserReply = await executeAgentRouterInBrowser({
+            model: modelId,
+            messages: history,
+            apiKey: key,
+            baseUrl: getStoredAgentRouterBaseUrl(),
+          });
+          return browserReply.text;
+        }
+      }
+      throw err;
+    }
   },
 
-  async generateResearchPlan(query: string): Promise<string[]> {
-    const data = await requestJson<{ plan?: string[] }>("/api/research/plan", jsonPost({ query }));
+  async generateResearchPlan(query: string, category?: string, model?: string): Promise<string[]> {
+    const data = await requestJson<{ plan?: string[] }>("/api/research/plan", jsonPost({ query, category, model }));
     if (!Array.isArray(data.plan) || data.plan.length === 0) {
       throw new Error("Research planner did not return any steps.");
     }
     return data.plan;
   },
 
-  startDeepResearch(params: { query: string; category?: string; search_provider?: string; max_rounds?: number }): Promise<any> {
+  startDeepResearch(params: {
+    query: string;
+    category?: string;
+    search_provider?: string;
+    max_rounds?: number;
+    sub_questions?: string[];
+    model?: string;
+  }): Promise<any> {
     return requestJson("/api/research/start", jsonPost(params));
   },
 
@@ -307,12 +419,418 @@ export const api = {
     return safeJson("/api/llm/providers", []);
   },
 
-  testLlmProvider(providerId: string, apiKey: string): Promise<any> {
-    return safeJson(
-      "/api/llm/test-provider",
-      (err) => ({ success: false, message: err?.message || "Failed to connect to provider API." }),
-      jsonPost({ providerId, apiKey })
+  async testLlmProvider(providerId: string, apiKey: string, customBaseUrl?: string): Promise<any> {
+    const effectiveKey =
+      providerId === "agentrouter" ? sanitizeAgentRouterApiKey(apiKey) : String(apiKey || "").trim();
+    if (providerId === "agentrouter" && !effectiveKey) {
+      return {
+        success: false,
+        providerId: "agentrouter",
+        name: "AgentRouter",
+        message: "API Key is required to test connection.",
+      };
+    }
+    const rawRelayInput = providerId === "agentrouter" ? String(customBaseUrl ?? "").trim() : "";
+    if (providerId === "agentrouter" && rawRelayInput) {
+      const hasSpaces = /\s/.test(rawRelayInput);
+      const candidateScheme = /^https?:\/\//i.test(rawRelayInput)
+        ? rawRelayInput
+        : /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(rawRelayInput)
+          ? `http://${rawRelayInput}`
+          : `https://${rawRelayInput}`;
+      try {
+        if (hasSpaces) throw new Error("bad url");
+        const u = new URL(candidateScheme);
+        const host = u.hostname.toLowerCase();
+        const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "[::1]";
+        if ((u.protocol !== "http:" && u.protocol !== "https:") || !host || (!isLocalHost && !host.includes("."))) {
+          throw new Error("bad url");
+        }
+      } catch {
+        return {
+          success: false,
+          providerId: "agentrouter",
+          name: "AgentRouter",
+          message: `Invalid CLI relay URL "${rawRelayInput}". Enter a full URL like https://your-relay.workers.dev or http://localhost:8787.`,
+        };
+      }
+    }
+
+    const effectiveArOrigin =
+      providerId === "agentrouter"
+        ? normalizeAgentRouterOrigin(rawRelayInput || getStoredAgentRouterBaseUrl())
+        : "https://agentrouter.org";
+    const isCustomRelay = providerId === "agentrouter" && effectiveArOrigin !== "https://agentrouter.org";
+    const isLocalLoopbackRelay =
+      isCustomRelay && /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(effectiveArOrigin);
+    const isRemoteHttpsPage =
+      typeof window !== "undefined" &&
+      window.location.protocol === "https:" &&
+      !/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(window.location.hostname);
+
+    const normalizeMsg = (res: any, fallback: string) =>
+      String(res?.message || res?.error || fallback).trim() || fallback;
+
+    if (isCustomRelay) {
+      if (isLocalLoopbackRelay && isRemoteHttpsPage && /^https:\/\//i.test(effectiveArOrigin)) {
+        return {
+          success: false,
+          providerId: "agentrouter",
+          name: "AgentRouter",
+          requiresCliProxy: true,
+          message: `127.0.0.1 / localhost is private to your phone (changing http:// to https:// on 127.0.0.1 won't connect). Run a Termux tunnel below and paste its public domain URL (e.g. https://...trycloudflare.com or https://...loca.lt), or use the Cloudflare Worker tab.`,
+          customBaseUrl: effectiveArOrigin,
+        };
+      }
+
+      let browserResult: any = null;
+      // 1. Try in-browser verification against the relay
+      try {
+        browserResult = await verifyAgentRouterInBrowser(effectiveKey, effectiveArOrigin);
+        if (browserResult.success) {
+          await safeJson(
+            "/api/llm/sync-key",
+            { success: false },
+            jsonPost({ providerId: "agentrouter", apiKey: effectiveKey, customBaseUrl: effectiveArOrigin })
+          );
+          return { ...browserResult, customBaseUrl: effectiveArOrigin };
+        }
+      } catch (bErr: any) {
+        browserResult = {
+          success: false,
+          providerId: "agentrouter",
+          name: "AgentRouter",
+          message: bErr?.message || `Failed to verify relay at ${effectiveArOrigin}.`,
+        };
+      }
+
+      const browserIsCorsFail = /failed to fetch|networkerror|load failed/i.test(
+        String(browserResult?.message || "")
+      );
+      if (isLocalLoopbackRelay && isRemoteHttpsPage && browserIsCorsFail) {
+        return {
+          success: false,
+          providerId: "agentrouter",
+          name: "AgentRouter",
+          requiresCliProxy: true,
+          message: `Browser blocks local ${effectiveArOrigin} from HTTPS. Keep your relay running in Termux, run Option 1 or 2 below in Termux, and paste its public domain URL (e.g. https://...trycloudflare.com — NOT 127.0.0.1), or use the Cloudflare Worker tab.`,
+          customBaseUrl: effectiveArOrigin,
+        };
+      }
+
+      // 2. Try server verification (handles relays without CORS or relays expecting server User-Agent)
+      try {
+        const serverResult = await requestJson<any>(
+          "/api/llm/test-provider",
+          jsonPost({ providerId: "agentrouter", apiKey: effectiveKey, customBaseUrl: effectiveArOrigin })
+        );
+        if (serverResult?.success) {
+          await safeJson(
+            "/api/llm/sync-key",
+            { success: false },
+            jsonPost({ providerId: "agentrouter", apiKey: effectiveKey, customBaseUrl: effectiveArOrigin })
+          );
+          return { ...serverResult, customBaseUrl: effectiveArOrigin };
+        }
+        if (browserResult?.requiresCliProxy || (browserResult?.liveModels && browserResult.liveModels.length > 0)) {
+          return {
+            ...browserResult,
+            message: normalizeMsg(browserResult, `Relay '${effectiveArOrigin}' requires CLI headers.`),
+            customBaseUrl: effectiveArOrigin,
+          };
+        }
+        const srvMsg = serverResult?.message || serverResult?.error;
+        if (srvMsg && (browserIsCorsFail || !/fetch failed|ECONNREFUSED|ENOTFOUND/i.test(String(srvMsg)))) {
+          return {
+            ...serverResult,
+            success: false,
+            message: String(srvMsg),
+            customBaseUrl: effectiveArOrigin,
+          };
+        }
+        if (browserResult?.message && !browserIsCorsFail) {
+          return { ...browserResult, customBaseUrl: effectiveArOrigin };
+        }
+        return {
+          ...(serverResult || {}),
+          success: false,
+          providerId: "agentrouter",
+          name: "AgentRouter",
+          message:
+            srvMsg ||
+            browserResult?.message ||
+            `Could not verify AgentRouter via relay ${effectiveArOrigin}.`,
+          customBaseUrl: effectiveArOrigin,
+        };
+      } catch (err: any) {
+        const browserIsCorsFail = /failed to fetch|networkerror|load failed/i.test(
+          String(browserResult?.message || "")
+        );
+        if (err?.status !== 401 && browserResult?.message && !browserIsCorsFail) {
+          return { ...browserResult, customBaseUrl: effectiveArOrigin };
+        }
+        const localHttpsFail = Boolean(isLocalLoopbackRelay && isRemoteHttpsPage && browserIsCorsFail);
+        const localHttpsHint = localHttpsFail
+          ? `Browser blocks direct access to ${effectiveArOrigin} from HTTPS, and the cloud server cannot reach your phone's localhost. Run a Termux tunnel below and paste its https:// URL, or use the Cloudflare Worker tab.`
+          : "";
+        return {
+          success: false,
+          providerId: "agentrouter",
+          name: "AgentRouter",
+          requiresCliProxy:
+            err?.status === 401
+              ? false
+              : Boolean(localHttpsFail || err?.data?.requiresCliProxy || browserResult?.requiresCliProxy),
+          wafChallengeUrl: err?.data?.wafChallengeUrl || browserResult?.wafChallengeUrl,
+          message:
+            localHttpsHint ||
+            err?.message ||
+            err?.data?.error ||
+            browserResult?.message ||
+            `Failed to connect to relay at ${effectiveArOrigin}.`,
+          customBaseUrl: effectiveArOrigin,
+        };
+      }
+    }
+
+    try {
+      const res = await requestJson<any>(
+        "/api/llm/test-provider",
+        jsonPost({ providerId, apiKey: effectiveKey, customBaseUrl: effectiveArOrigin })
+      );
+      if (providerId === "agentrouter" && res?.wafBlocked) {
+        const browserResult = await verifyAgentRouterInBrowser(effectiveKey, effectiveArOrigin);
+        if (browserResult.success) {
+          await safeJson(
+            "/api/llm/sync-key",
+            { success: false },
+            jsonPost({ providerId: "agentrouter", apiKey: effectiveKey, customBaseUrl: effectiveArOrigin })
+          );
+        }
+        return {
+          ...browserResult,
+          message: normalizeMsg(browserResult, "AgentRouter verification failed."),
+        };
+      }
+      if (!res?.success && !res?.message) {
+        return {
+          ...(res || {}),
+          success: false,
+          message: normalizeMsg(res, "Verification returned an empty response from server."),
+        };
+      }
+      return res;
+    } catch (err: any) {
+      if (providerId === "agentrouter" && (err?.data?.wafBlocked || err?.status === 403)) {
+        const browserResult = await verifyAgentRouterInBrowser(effectiveKey, effectiveArOrigin);
+        if (browserResult.success) {
+          await safeJson(
+            "/api/llm/sync-key",
+            { success: false },
+            jsonPost({ providerId: "agentrouter", apiKey: effectiveKey, customBaseUrl: effectiveArOrigin })
+          );
+        }
+        return {
+          ...browserResult,
+          message: normalizeMsg(browserResult, "AgentRouter verification failed."),
+        };
+      }
+      return {
+        success: false,
+        message: err?.message || err?.data?.error || "Failed to connect to provider API.",
+      };
+    }
+  },
+
+  syncLlmProviderKey(providerId: string, apiKey: string, customBaseUrl?: string): Promise<{ success: boolean }> {
+    const cleanKey = providerId === "agentrouter" ? sanitizeAgentRouterApiKey(apiKey) : apiKey;
+    return safeJson("/api/llm/sync-key", { success: false }, jsonPost({ providerId, apiKey: cleanKey, customBaseUrl }));
+  },
+
+  clearLlmProviderKey(providerId: string): Promise<{ success: boolean }> {
+    return safeJson("/api/llm/clear-key", { success: false }, jsonPost({ providerId }));
+  },
+
+  getAgentRouterModels(): Promise<{
+    configured: boolean;
+    baseUrl: string;
+    openaiBaseUrl: string;
+    anthropicBaseUrl: string;
+    models: string[];
+  }> {
+    return safeJson("/api/agentrouter/models", {
+      configured: false,
+      baseUrl: "https://agentrouter.org",
+      openaiBaseUrl: "https://agentrouter.org/v1",
+      anthropicBaseUrl: "https://agentrouter.org",
+      models: [],
+    });
+  },
+
+  async testAgentRouterModel(params: {
+    model: string;
+    prompt?: string;
+    apiKey?: string;
+    customBaseUrl?: string;
+  }): Promise<{
+    success: boolean;
+    model: string;
+    modelUsed?: string;
+    protocol?: "openai" | "anthropic";
+    via?: "browser" | "server";
+    latencyMs: number;
+    text?: string;
+    error?: string;
+  }> {
+    const cleanKey = sanitizeAgentRouterApiKey(params.apiKey) || getStoredAgentRouterKey();
+    const effectiveOrigin = normalizeAgentRouterOrigin(
+      params.customBaseUrl || getStoredAgentRouterBaseUrl()
     );
+    const cleanPrompt =
+      String(params.prompt || "").trim() || "Reply with OK and identify your model name.";
+    const isCustomRelay = effectiveOrigin !== "https://agentrouter.org";
+    const startedAt = Date.now();
+
+    const tryBrowser = async () => {
+      if (!cleanKey) {
+        throw new Error("Enter an AgentRouter API key first.");
+      }
+      const out = await executeAgentRouterInBrowser({
+        model: params.model,
+        prompt: cleanPrompt,
+        messages: [{ role: "user", content: cleanPrompt }],
+        maxTokens: 160,
+        apiKey: cleanKey,
+        baseUrl: effectiveOrigin,
+      });
+      return {
+        success: true,
+        model: params.model,
+        modelUsed: out.modelUsed,
+        protocol: out.protocol,
+        via: "browser" as const,
+        latencyMs: Date.now() - startedAt,
+        text: out.text,
+      };
+    };
+
+    if (isCustomRelay && cleanKey) {
+      let browserErrMsg = "";
+      try {
+        return await tryBrowser();
+      } catch (err: any) {
+        browserErrMsg = String(err?.message || "Browser request failed");
+        const isLocalLoopback = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(
+          effectiveOrigin
+        );
+        const isRemoteHttps =
+          typeof window !== "undefined" &&
+          window.location.protocol === "https:" &&
+          !/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(window.location.hostname);
+        const isBrowserBlocked = /failed to fetch|networkerror|load failed/i.test(browserErrMsg);
+        if (isLocalLoopback && isRemoteHttps && isBrowserBlocked) {
+          return {
+            success: false,
+            model: params.model,
+            via: "browser",
+            latencyMs: Date.now() - startedAt,
+            error: `Browser blocks ${effectiveOrigin} from HTTPS. Replace it with your Termux https:// tunnel URL or a Cloudflare Worker URL.`,
+          };
+        }
+        const isNetOrClientErr =
+          err instanceof TypeError ||
+          /failed to fetch|networkerror|load failed|unauthorized client|waf/i.test(browserErrMsg);
+        if (!isNetOrClientErr) {
+          return {
+            success: false,
+            model: params.model,
+            via: "browser",
+            latencyMs: Date.now() - startedAt,
+            error: browserErrMsg,
+          };
+        }
+      }
+
+      try {
+        const srv = await requestJson<any>(
+          "/api/agentrouter/test-model",
+          jsonPost({
+            model: params.model,
+            prompt: cleanPrompt,
+            apiKey: cleanKey,
+            customBaseUrl: effectiveOrigin,
+          })
+        );
+        return {
+          success: Boolean(srv?.success),
+          model: params.model,
+          modelUsed: srv?.modelUsed,
+          protocol: srv?.protocol,
+          via: "server",
+          latencyMs: srv?.latencyMs ?? Date.now() - startedAt,
+          text: srv?.text,
+          error: srv?.error,
+        };
+      } catch (srvErr: any) {
+        return {
+          success: false,
+          model: params.model,
+          via: "server",
+          latencyMs: Date.now() - startedAt,
+          error:
+            srvErr?.data?.error ||
+            srvErr?.message ||
+            browserErrMsg ||
+            "AgentRouter model test failed.",
+        };
+      }
+    }
+
+    try {
+      const srv = await requestJson<any>(
+        "/api/agentrouter/test-model",
+        jsonPost({
+          model: params.model,
+          prompt: cleanPrompt,
+          apiKey: cleanKey || undefined,
+          customBaseUrl: effectiveOrigin,
+        })
+      );
+      if (srv?.wafBlocked && cleanKey) {
+        return await tryBrowser();
+      }
+      return {
+        success: Boolean(srv?.success),
+        model: params.model,
+        modelUsed: srv?.modelUsed,
+        protocol: srv?.protocol,
+        via: "server",
+        latencyMs: srv?.latencyMs ?? Date.now() - startedAt,
+        text: srv?.text,
+        error: srv?.error,
+      };
+    } catch (err: any) {
+      if ((err?.data?.wafBlocked || err?.status === 403 || err?.status === 502) && cleanKey) {
+        try {
+          return await tryBrowser();
+        } catch (bErr: any) {
+          return {
+            success: false,
+            model: params.model,
+            via: "browser",
+            latencyMs: Date.now() - startedAt,
+            error: bErr?.message || err?.message || "AgentRouter model test failed.",
+          };
+        }
+      }
+      return {
+        success: false,
+        model: params.model,
+        via: "server",
+        latencyMs: Date.now() - startedAt,
+        error: err?.data?.error || err?.message || "AgentRouter model test failed.",
+      };
+    }
   },
 
   getCopilotDeviceCode(): Promise<{
@@ -528,6 +1046,10 @@ export const api = {
     return requestJson("/api/android-reforge/rebuild", jsonPost(data));
   },
 
+  exportAndroidProject(appUrl?: string): Promise<any> {
+    return requestJson("/api/android-reforge/export-android-project", jsonPost({ appUrl }));
+  },
+
   signApk(data: {
     apkName: string;
     keystoreType: "debug" | "release";
@@ -653,36 +1175,210 @@ export const api = {
     return requestJson("/api/android-reforge/load-local-workspace-apk", jsonPost({ filename }));
   },
 
-  generateDesignDraft(params: {
+  async getAvailableDesignModels(): Promise<DesignAvailableModel[]> {
+    const data = await safeJson<{ models?: DesignAvailableModel[] }>("/api/design/available-models", {
+      models: [],
+    });
+    const list: DesignAvailableModel[] = Array.isArray(data.models) ? [...data.models] : [];
+    const arKey = getStoredAgentRouterKey();
+    if (arKey) {
+      const seen = new Set(list.map((m) => m.id));
+      const fallbackArGui: DesignAvailableModel[] = [
+        {
+          id: "agentrouter:claude-sonnet-4-5-20250929",
+          name: "AgentRouter Claude Sonnet 4.5",
+          provider: "AgentRouter",
+          badge: "AgentRouter · UI",
+          reason: "High-craft Auto Layout hierarchy, design tokens & SVG iconography via Anthropic protocol",
+        },
+        {
+          id: "agentrouter:claude-opus-4-5-20251101",
+          name: "AgentRouter Claude Opus 4.5",
+          provider: "AgentRouter",
+          badge: "AgentRouter · Pro",
+          reason: "Flagship multi-section product design & design system fidelity via Anthropic protocol",
+        },
+        {
+          id: "agentrouter:deepseek-v3.2",
+          name: "AgentRouter DeepSeek V3.2",
+          provider: "AgentRouter",
+          badge: "AgentRouter · Fast",
+          reason: "Structured JSON layouts and responsive component trees via OpenAI protocol",
+        },
+        {
+          id: "agentrouter:glm-4.6",
+          name: "AgentRouter GLM 4.6",
+          provider: "AgentRouter",
+          badge: "AgentRouter · Code",
+          reason: "Long-context UI generation & Tailwind component synthesis via OpenAI protocol",
+        },
+        {
+          id: "agentrouter:gpt-5",
+          name: "AgentRouter GPT-5",
+          provider: "AgentRouter",
+          badge: "AgentRouter · GPT",
+          reason: "Consistent design-token binding and visual layout structure via OpenAI protocol",
+        },
+      ];
+      for (const item of fallbackArGui) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+      for (const liveId of getStoredAgentRouterLiveModels()) {
+        const id = liveId.startsWith("agentrouter:") ? liveId : `agentrouter:${liveId}`;
+        if (!seen.has(id)) {
+          seen.add(id);
+          const raw = id.replace(/^agentrouter:/, "");
+          list.push({
+            id,
+            name: `AgentRouter ${raw}`,
+            provider: "AgentRouter",
+            badge: "AgentRouter · Live",
+            reason: "Live model accessible via verified AgentRouter connection",
+          });
+        }
+      }
+    }
+    return list;
+  },
+
+  scanProjectForDesign(params: {
+    projectId: string;
+    projectName: string;
+    tasks?: Array<{ title?: string; status?: string; progress?: number }>;
+    targetPath?: string;
+    forceRefresh?: boolean;
+  }): Promise<ProjectDesignScanResult> {
+    return requestJson("/api/design/scan-project", jsonPost(params), "Project scan failed");
+  },
+
+  async generateDesignDraft(params: {
     prompt: string;
     kit?: DesignKitId;
     viewport?: DesignViewport;
     mode?: "light" | "dark";
+    autoDetectKitAndMode?: boolean;
     model?: string;
+    projectId?: string;
+    projectName?: string;
+    projectScan?: ProjectDesignScanResult | null;
+    precomputedDesignJson?: unknown;
   }): Promise<{
     success: boolean;
     name: string;
     summary: string;
+    kit?: DesignKitId;
     variables: DesignVariables;
     viewport: DesignViewport;
     root: DesignNode;
+    pages?: DesignPage[];
+    audit?: DesignIntegrityAudit;
+    corpusGroundedCount?: number;
+    projectId?: string;
+    projectName?: string;
   }> {
-    return requestJson("/api/design/generate", jsonPost(params), "First Draft generation failed");
+    const handleBrowserDraft = async (spec: any) => {
+      const key = getStoredAgentRouterKey();
+      if (!key) {
+        throw new Error("AgentRouter API key is missing. Verify your key in LLM Vault.");
+      }
+      const browserOut = await executeAgentRouterInBrowser({
+        model: spec.model || params.model || "agentrouter:claude-sonnet-4-5-20250929",
+        messages: [
+          { role: "system", content: spec.systemInstruction },
+          { role: "user", content: spec.userPrompt },
+        ],
+        temperature: 0.35,
+        maxTokens: 8192,
+        jsonMode: true,
+        apiKey: key,
+      });
+      return requestJson<any>(
+        "/api/design/generate",
+        jsonPost({ ...params, precomputedDesignJson: browserOut.rawText }),
+        "First Draft generation failed"
+      );
+    };
+
+    try {
+      const data = await requestJson<any>("/api/design/generate", jsonPost(params), "First Draft generation failed");
+      if (data?.wafBlocked && data?.promptSpec && !params.precomputedDesignJson) {
+        return await handleBrowserDraft(data.promptSpec);
+      }
+      return data;
+    } catch (err: any) {
+      if (err?.data?.wafBlocked && err?.data?.promptSpec && !params.precomputedDesignJson) {
+        return await handleBrowserDraft(err.data.promptSpec);
+      }
+      throw err;
+    }
   },
 
-  editDesignWithAI(params: {
+  implementDesignInProject(params: {
+    document: DesignDocument;
+    pageId?: string;
+    componentName?: string;
+  }): Promise<{
+    success: boolean;
+    componentName: string;
+    filePath: string;
+    barrelPath: string;
+    tsxCode: string;
+  }> {
+    return requestJson("/api/design/implement", jsonPost(params), "Failed to implement design into project");
+  },
+
+  async editDesignWithAI(params: {
     instruction: string;
     targetNode: DesignNode;
     variables: DesignVariables;
     isRoot: boolean;
+    viewport?: DesignViewport;
     model?: string;
+    precomputedDesignJson?: unknown;
   }): Promise<{
     success: boolean;
     explanation: string;
     updatedVariables?: DesignVariables;
     updatedNode: DesignNode;
   }> {
-    return requestJson("/api/design/edit", jsonPost(params), "AI design edit failed");
+    const handleBrowserEdit = async (spec: any) => {
+      const key = getStoredAgentRouterKey();
+      if (!key) {
+        throw new Error("AgentRouter API key is missing. Verify your key in LLM Vault.");
+      }
+      const browserOut = await executeAgentRouterInBrowser({
+        model: spec.model || params.model || "agentrouter:claude-sonnet-4-5-20250929",
+        messages: [
+          { role: "system", content: spec.systemInstruction },
+          { role: "user", content: spec.userPrompt },
+        ],
+        temperature: 0.35,
+        maxTokens: 8192,
+        jsonMode: true,
+        apiKey: key,
+      });
+      return requestJson<any>(
+        "/api/design/edit",
+        jsonPost({ ...params, precomputedDesignJson: browserOut.rawText }),
+        "AI design edit failed"
+      );
+    };
+
+    try {
+      const data = await requestJson<any>("/api/design/edit", jsonPost(params), "AI design edit failed");
+      if (data?.wafBlocked && data?.promptSpec && !params.precomputedDesignJson) {
+        return await handleBrowserEdit(data.promptSpec);
+      }
+      return data;
+    } catch (err: any) {
+      if (err?.data?.wafBlocked && err?.data?.promptSpec && !params.precomputedDesignJson) {
+        return await handleBrowserEdit(err.data.promptSpec);
+      }
+      throw err;
+    }
   },
 
   async listDesignDocuments(): Promise<DesignDocument[]> {
@@ -696,6 +1392,26 @@ export const api = {
 
   deleteDesignDocument(id: string): Promise<{ success: boolean; id: string }> {
     return requestJson(`/api/design/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async listDesignCorpus(): Promise<DesignCorpusEntry[]> {
+    const data = await safeJson<{ entries?: DesignCorpusEntry[] }>("/api/design/corpus", { entries: [] });
+    return Array.isArray(data.entries) ? data.entries : [];
+  },
+
+  saveDesignCorpusEntry(params: {
+    title: string;
+    prompt: string;
+    root: DesignNode;
+    variables: DesignVariables;
+    kit?: DesignKitId;
+    viewport?: DesignViewport;
+  }): Promise<{ success: boolean; entry: DesignCorpusEntry; entries: DesignCorpusEntry[] }> {
+    return requestJson("/api/design/corpus", jsonPost(params), "Failed to save to design corpus");
+  },
+
+  deleteDesignCorpusEntry(id: string): Promise<{ success: boolean; id: string; entries: DesignCorpusEntry[] }> {
+    return requestJson(`/api/design/corpus/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
 };
 

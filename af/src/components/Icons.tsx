@@ -162,4 +162,17 @@ export const ICONS: Record<string, React.ReactNode> = {
       <line x1="18" y1="6" x2="6" y2="18" />
     </svg>
   ),
+  terminal: (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7.5 9.5l3 2.5-3 2.5" />
+      <line x1="12.5" y1="14.5" x2="16.5" y2="14.5" />
+    </svg>
+  ),
+  smartphone: (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="6.5" y="2.5" width="11" height="19" rx="2" />
+      <line x1="10.5" y1="18" x2="13.5" y2="18" />
+    </svg>
+  ),
 };

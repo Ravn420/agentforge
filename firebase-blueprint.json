@@ -63,6 +63,71 @@
         }
       },
       "required": ["id", "projectId", "title", "status", "progress", "ownerId"]
+    },
+    "design": {
+      "title": "DesignDocument",
+      "description": "A user-owned Design Studio document with Auto Layout pages, tokens, components, and prototype flows",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "activePageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "variables": {
+          "type": "object"
+        },
+        "pages": {
+          "type": "array"
+        },
+        "components": {
+          "type": "array"
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "projectName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "projectScanSummary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "implementedPath": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": ["id", "ownerId", "name", "updatedAt", "kit", "activePageId", "variables", "pages"]
     }
   },
   "firestore": {
@@ -73,6 +138,10 @@
     "/projects/{projectId}/tasks/{taskId}": {
       "schema": { "$ref": "task" },
       "description": "Tasks belonging to a specific user-owned project"
+    },
+    "/designs/{designId}": {
+      "schema": { "$ref": "design" },
+      "description": "User-owned Design Studio documents synced between local workspace and Firestore"
     }
   }
 }

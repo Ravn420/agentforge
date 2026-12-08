@@ -9,7 +9,7 @@ export interface ModelCatalogItem {
   name: string;
   provider: string;
   access: string;
-  badge: "Free" | "Hosted" | "Copilot" | "Venice" | "Abliteration";
+  badge: "Free" | "Hosted" | "Copilot" | "Venice" | "Abliteration" | "AgentRouter";
 }
 
 export const MODELS: ModelCatalogItem[] = [
@@ -33,6 +33,15 @@ export const MODELS: ModelCatalogItem[] = [
   { id: "aws-bedrock-claude", name: "AWS Bedrock Claude 3.5", provider: "AWS Bedrock", access: "AWS Cloud API", badge: "Hosted" },
   { id: "mistral-large-latest", name: "Mistral Large", provider: "Mistral AI", access: "Hosted API", badge: "Hosted" },
   { id: "deepseek-reasoner", name: "DeepSeek R1", provider: "DeepSeek AI", access: "Hosted API", badge: "Hosted" },
+
+  // AgentRouter Unified Gateway Models
+  { id: "agentrouter:claude-sonnet-4-5-20250929", name: "AgentRouter Claude Sonnet 4.5", provider: "AgentRouter", access: "Anthropic Protocol", badge: "AgentRouter" },
+  { id: "agentrouter:claude-opus-4-5-20251101", name: "AgentRouter Claude Opus 4.5", provider: "AgentRouter", access: "Anthropic Protocol", badge: "AgentRouter" },
+  { id: "agentrouter:claude-haiku-4-5-20251001", name: "AgentRouter Claude Haiku 4.5", provider: "AgentRouter", access: "Anthropic Protocol", badge: "AgentRouter" },
+  { id: "agentrouter:deepseek-v3.2", name: "AgentRouter DeepSeek V3.2", provider: "AgentRouter", access: "OpenAI Protocol", badge: "AgentRouter" },
+  { id: "agentrouter:deepseek-r1", name: "AgentRouter DeepSeek R1", provider: "AgentRouter", access: "OpenAI Protocol", badge: "AgentRouter" },
+  { id: "agentrouter:glm-4.6", name: "AgentRouter GLM 4.6", provider: "AgentRouter", access: "OpenAI Protocol", badge: "AgentRouter" },
+  { id: "agentrouter:gpt-5", name: "AgentRouter GPT-5", provider: "AgentRouter", access: "OpenAI Protocol", badge: "AgentRouter" },
 
   // GitHub Copilot Integrated Models (OAuth Device Flow)
   { id: "copilot-gpt-4o", name: "Copilot GPT-4o", provider: "GitHub Copilot", access: "Copilot OAuth", badge: "Copilot" },
@@ -209,6 +218,7 @@ export const SLASH_COMMANDS = [
   { cmd: "/figma", desc: "Open Figma First Draft & Auto Layout Studio", hint: "/figma <prompt>" },
   { cmd: "/audit", desc: "Perform a project-wide security & system audit", hint: "/audit" },
   { cmd: "/research", desc: "Run a deep research report", hint: "/research <topic>" },
+  { cmd: "/terminal", desc: "Full shell terminal console", hint: "/terminal" },
   { cmd: "/connectors", desc: "Manage app connectors", hint: "/connectors" },
   { cmd: "/mission", desc: "Assemble a mission group", hint: "/mission <goal>" },
   { cmd: "/brainstorm", desc: "Collaborative roundtable on any topic", hint: "/brainstorm <topic>" },

@@ -1,0 +1,2459 @@
+[
+  {
+    "id": "corpus_saas_telemetry",
+    "title": "Cloud Ops Telemetry Dashboard",
+    "prompt": "SaaS cloud observability dashboard with top bar, command header, 4 KPI metric cards, active deployments table, and clean hairline borders",
+    "kit": "saas-wireframe",
+    "viewport": "desktop",
+    "mode": "light",
+    "nodeCount": 64,
+    "integrityPct": 64,
+    "tokenRecoveryPct": 100,
+    "skeleCode": {
+      "id": "frame_deghf0_g2yp",
+      "t": "FRAME",
+      "n": "Cloud Ops Telemetry Console",
+      "layout": "VERTICAL",
+      "align": "STRETCH",
+      "gap": 20,
+      "pad": [
+        28,
+        32
+      ],
+      "size": [
+        "FIXED",
+        "HUG"
+      ],
+      "w": 1200,
+      "fill": "bg",
+      "clip": true,
+      "children": [
+        {
+          "id": "component_gyr5wl_g2yp",
+          "t": "COMPONENT",
+          "n": "Top Global Bar",
+          "layout": "HORIZONTAL",
+          "justify": "SPACE_BETWEEN",
+          "align": "CENTER",
+          "gap": 16,
+          "pad": [
+            14,
+            24
+          ],
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "fill": "surface",
+          "stroke": {
+            "token": "border",
+            "sides": "BOTTOM"
+          },
+          "radius": 8,
+          "children": [
+            {
+              "id": "frame_f6ynyx_g2yp",
+              "t": "FRAME",
+              "n": "Brand Lockup",
+              "layout": "HORIZONTAL",
+              "align": "CENTER",
+              "gap": 10,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "vector_tbf7al_g2yp",
+                  "t": "VECTOR",
+                  "n": "Brand Icon",
+                  "gap": 12,
+                  "size": [
+                    "FIXED",
+                    "FIXED"
+                  ],
+                  "w": 20,
+                  "h": 20,
+                  "fill": "primary",
+                  "icon": "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
+                },
+                {
+                  "id": "text_9igose_g2yr",
+                  "t": "TEXT",
+                  "n": "Brand Wordmark",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Apex Cloud Ops",
+                  "textStyle": {
+                    "size": 16,
+                    "weight": 700,
+                    "line": 22
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_k2dscm_g2yr",
+              "t": "FRAME",
+              "n": "Nav Links",
+              "layout": "HORIZONTAL",
+              "gap": 24,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "text_0uilrk_g2yr",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "text": "Clusters",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_mq58xt_g2yr",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Deployments",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_yoxhgk_g2yr",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Edge Routing",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_7o402q_g2yr",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Incident Logs",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_p0o1mc_g2ys",
+              "t": "FRAME",
+              "n": "Primary CTA",
+              "layout": "HORIZONTAL",
+              "align": "CENTER",
+              "gap": 12,
+              "pad": [
+                8,
+                16
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "primary",
+              "radius": 6,
+              "children": [
+                {
+                  "id": "text_b5v0ro_g2ys",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primaryText",
+                  "text": "New Deployment",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frame_yxel6u_g2ys",
+          "t": "FRAME",
+          "n": "Command Header",
+          "layout": "HORIZONTAL",
+          "wrap": "WRAP",
+          "justify": "SPACE_BETWEEN",
+          "align": "CENTER",
+          "gap": 16,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "children": [
+            {
+              "id": "frame_ab9zaz_g2ys",
+              "t": "FRAME",
+              "n": "Title Group",
+              "layout": "VERTICAL",
+              "gap": 4,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "text_nmdrn9_g2ys",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Cluster Observability & Telemetry",
+                  "textStyle": {
+                    "size": 24,
+                    "weight": 700,
+                    "line": 30
+                  }
+                },
+                {
+                  "id": "text_soqxfc_g2ys",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Real-time edge health across 4 global regions · Updated 1m ago",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 400,
+                    "line": 18
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_48yrhe_g2ys",
+              "t": "FRAME",
+              "n": "Time Filter Tabs",
+              "layout": "HORIZONTAL",
+              "gap": 4,
+              "pad": 4,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surfaceAlt",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 8,
+              "children": [
+                {
+                  "id": "frame_32bt7w_g2ys",
+                  "t": "FRAME",
+                  "n": "FRAME",
+                  "layout": "VERTICAL",
+                  "gap": 12,
+                  "pad": [
+                    6,
+                    12
+                  ],
+                  "size": [
+                    "FILL",
+                    "HUG"
+                  ],
+                  "fill": "surface",
+                  "radius": 6,
+                  "children": [
+                    {
+                      "id": "text_w03780_g2ys",
+                      "t": "TEXT",
+                      "n": "TEXT",
+                      "gap": 12,
+                      "size": [
+                        "HUG",
+                        "HUG"
+                      ],
+                      "fill": "text",
+                      "text": "24h",
+                      "textStyle": {
+                        "size": 12,
+                        "weight": 600,
+                        "line": 16
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "frame_y9snog_g2ys",
+                  "t": "FRAME",
+                  "n": "FRAME",
+                  "layout": "VERTICAL",
+                  "gap": 12,
+                  "pad": [
+                    6,
+                    12
+                  ],
+                  "size": [
+                    "FILL",
+                    "HUG"
+                  ],
+                  "children": [
+                    {
+                      "id": "text_zdnlit_g2ys",
+                      "t": "TEXT",
+                      "n": "TEXT",
+                      "gap": 12,
+                      "size": [
+                        "HUG",
+                        "HUG"
+                      ],
+                      "fill": "textMuted",
+                      "text": "7d",
+                      "textStyle": {
+                        "size": 12,
+                        "weight": 500,
+                        "line": 16
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "frame_ccakb7_g2ys",
+                  "t": "FRAME",
+                  "n": "FRAME",
+                  "layout": "VERTICAL",
+                  "gap": 12,
+                  "pad": [
+                    6,
+                    12
+                  ],
+                  "size": [
+                    "FILL",
+                    "HUG"
+                  ],
+                  "children": [
+                    {
+                      "id": "text_lq5l52_g2ys",
+                      "t": "TEXT",
+                      "n": "TEXT",
+                      "gap": 12,
+                      "size": [
+                        "HUG",
+                        "HUG"
+                      ],
+                      "fill": "textMuted",
+                      "text": "30d",
+                      "textStyle": {
+                        "size": 12,
+                        "weight": 500,
+                        "line": 16
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frame_p5bz90_g2yt",
+          "t": "FRAME",
+          "n": "KPI Metrics Strip",
+          "layout": "HORIZONTAL",
+          "wrap": "WRAP",
+          "gap": 16,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "children": [
+            {
+              "id": "frame_oz7jbi_g2yt",
+              "t": "FRAME",
+              "n": "KPI Latency",
+              "layout": "VERTICAL",
+              "gap": 6,
+              "pad": 18,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 8,
+              "children": [
+                {
+                  "id": "text_2fx5qb_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "P95 Edge Latency",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 500,
+                    "line": 16
+                  }
+                },
+                {
+                  "id": "text_fgkyxk_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "38.4 ms",
+                  "textStyle": {
+                    "size": 26,
+                    "weight": 700,
+                    "line": 35
+                  }
+                },
+                {
+                  "id": "text_xwwdc0_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "text": "-4.2 ms vs baseline",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 500,
+                    "line": 15
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_2n8s4q_g2yt",
+              "t": "FRAME",
+              "n": "KPI Availability",
+              "layout": "VERTICAL",
+              "gap": 6,
+              "pad": 18,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 8,
+              "children": [
+                {
+                  "id": "text_swk7ur_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Cluster Uptime",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 500,
+                    "line": 16
+                  }
+                },
+                {
+                  "id": "text_0aegdk_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "99.98%",
+                  "textStyle": {
+                    "size": 26,
+                    "weight": 700,
+                    "line": 35
+                  }
+                },
+                {
+                  "id": "text_pixy51_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Zero incidents (30d)",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 500,
+                    "line": 15
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_idbl44_g2yt",
+              "t": "FRAME",
+              "n": "KPI Throughput",
+              "layout": "VERTICAL",
+              "gap": 6,
+              "pad": 18,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 8,
+              "children": [
+                {
+                  "id": "text_qlqs2h_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Inbound Requests / Sec",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 500,
+                    "line": 16
+                  }
+                },
+                {
+                  "id": "text_bvacv2_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "14,820",
+                  "textStyle": {
+                    "size": 26,
+                    "weight": 700,
+                    "line": 35
+                  }
+                },
+                {
+                  "id": "text_ly3v0i_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "text": "+12.4% traffic growth",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 500,
+                    "line": 15
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_4rgl0e_g2yt",
+              "t": "FRAME",
+              "n": "KPI Error Budget",
+              "layout": "VERTICAL",
+              "gap": 6,
+              "pad": 18,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 8,
+              "children": [
+                {
+                  "id": "text_xldznu_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Error Budget",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 500,
+                    "line": 16
+                  }
+                },
+                {
+                  "id": "text_h3zryh_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "0.02%",
+                  "textStyle": {
+                    "size": 26,
+                    "weight": 700,
+                    "line": 35
+                  }
+                },
+                {
+                  "id": "text_rfv9nt_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "98% budget remaining",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 500,
+                    "line": 15
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frame_0w7omu_g2yt",
+          "t": "FRAME",
+          "n": "Deployments Table Section",
+          "layout": "VERTICAL",
+          "gap": 12,
+          "pad": 20,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "fill": "surface",
+          "stroke": {
+            "token": "border"
+          },
+          "radius": 10,
+          "children": [
+            {
+              "id": "frame_hste8v_g2yt",
+              "t": "FRAME",
+              "n": "Table Title Row",
+              "layout": "HORIZONTAL",
+              "justify": "SPACE_BETWEEN",
+              "align": "CENTER",
+              "gap": 12,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "text_vozh4p_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Active Microservice Deployments",
+                  "textStyle": {
+                    "size": 15,
+                    "weight": 700,
+                    "line": 20
+                  }
+                },
+                {
+                  "id": "text_wl1kd4_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "4 live services · 18 clusters",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 400,
+                    "line": 16
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_wou8t1_g2yt",
+              "t": "FRAME",
+              "n": "Table Headers",
+              "layout": "HORIZONTAL",
+              "justify": "SPACE_BETWEEN",
+              "gap": 12,
+              "pad": [
+                10,
+                16
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surfaceAlt",
+              "radius": 6,
+              "children": [
+                {
+                  "id": "text_t69nk2_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "SERVICE",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 600,
+                    "line": 15
+                  }
+                },
+                {
+                  "id": "text_p3n370_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "REGION",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 600,
+                    "line": 15
+                  }
+                },
+                {
+                  "id": "text_3w2cm8_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "STATUS",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 600,
+                    "line": 15
+                  }
+                },
+                {
+                  "id": "text_pgv10x_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "P95 LATENCY",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 600,
+                    "line": 15
+                  }
+                },
+                {
+                  "id": "text_7io3rm_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "DEPLOYED",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 600,
+                    "line": 15
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_ew30e2_g2yt",
+              "t": "FRAME",
+              "n": "Row 1",
+              "layout": "HORIZONTAL",
+              "justify": "SPACE_BETWEEN",
+              "align": "CENTER",
+              "gap": 12,
+              "pad": [
+                12,
+                16
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "stroke": {
+                "token": "border",
+                "sides": "BOTTOM"
+              },
+              "children": [
+                {
+                  "id": "text_7pizco_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "api-gateway-core",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_s6zqk8_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "us-east-1 (N. Virginia)",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 400,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "frame_gdf6hd_g2yt",
+                  "t": "FRAME",
+                  "n": "FRAME",
+                  "layout": "VERTICAL",
+                  "gap": 12,
+                  "pad": [
+                    4,
+                    8
+                  ],
+                  "size": [
+                    "FILL",
+                    "HUG"
+                  ],
+                  "fill": "surfaceAlt",
+                  "radius": 4,
+                  "children": [
+                    {
+                      "id": "text_clbc03_g2yt",
+                      "t": "TEXT",
+                      "n": "TEXT",
+                      "gap": 12,
+                      "size": [
+                        "HUG",
+                        "HUG"
+                      ],
+                      "fill": "primary",
+                      "text": "Healthy",
+                      "textStyle": {
+                        "size": 11,
+                        "weight": 600,
+                        "line": 15
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "text_ooz6cf_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "24 ms",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_vwoawy_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "4m ago by dev",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 400,
+                    "line": 16
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_lf1ng0_g2yt",
+              "t": "FRAME",
+              "n": "Row 2",
+              "layout": "HORIZONTAL",
+              "justify": "SPACE_BETWEEN",
+              "align": "CENTER",
+              "gap": 12,
+              "pad": [
+                12,
+                16
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "stroke": {
+                "token": "border",
+                "sides": "BOTTOM"
+              },
+              "children": [
+                {
+                  "id": "text_n5u4te_g2yt",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "auth-session-worker",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_9clox4_g2yu",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "eu-central-1 (Frankfurt)",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 400,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "frame_hh62zt_g2yu",
+                  "t": "FRAME",
+                  "n": "FRAME",
+                  "layout": "VERTICAL",
+                  "gap": 12,
+                  "pad": [
+                    4,
+                    8
+                  ],
+                  "size": [
+                    "FILL",
+                    "HUG"
+                  ],
+                  "fill": "surfaceAlt",
+                  "radius": 4,
+                  "children": [
+                    {
+                      "id": "text_wiguh4_g2yu",
+                      "t": "TEXT",
+                      "n": "TEXT",
+                      "gap": 12,
+                      "size": [
+                        "HUG",
+                        "HUG"
+                      ],
+                      "fill": "primary",
+                      "text": "Healthy",
+                      "textStyle": {
+                        "size": 11,
+                        "weight": 600,
+                        "line": 15
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "text_hvmbdj_g2yu",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "18 ms",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_o6qntr_g2yu",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "22m ago by alex",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 400,
+                    "line": 16
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "variables": {
+      "mode": "light",
+      "kit": "saas-wireframe",
+      "paletteName": "Monochrome",
+      "bg": "#fafafa",
+      "surface": "#ffffff",
+      "surfaceAlt": "#f4f4f5",
+      "text": "#111827",
+      "textMuted": "#6b7280",
+      "primary": "#111827",
+      "primaryText": "#ffffff",
+      "border": "#e5e7eb",
+      "radiusBase": 8,
+      "spacingScale": 0.9,
+      "fontDisplay": "Plus Jakarta Sans",
+      "fontBody": "Public Sans"
+    },
+    "createdAt": "2026-12-08T08:18:18.239Z"
+  },
+  {
+    "id": "corpus_crypto_command",
+    "title": "Fintech & Crypto Asset Command",
+    "prompt": "Dark mode crypto trading terminal with net asset value hero, asset trend cards, and live order book ledger",
+    "kit": "saas-wireframe",
+    "viewport": "desktop",
+    "mode": "dark",
+    "nodeCount": 25,
+    "integrityPct": 70,
+    "tokenRecoveryPct": 100,
+    "skeleCode": {
+      "id": "frame_9gddnd_g2z0",
+      "t": "FRAME",
+      "n": "Crypto Asset Intelligence",
+      "layout": "VERTICAL",
+      "align": "STRETCH",
+      "gap": 20,
+      "pad": [
+        28,
+        32
+      ],
+      "size": [
+        "FIXED",
+        "HUG"
+      ],
+      "w": 1200,
+      "fill": "bg",
+      "clip": true,
+      "children": [
+        {
+          "id": "component_crscmg_g2z0",
+          "t": "COMPONENT",
+          "n": "Terminal Nav",
+          "layout": "HORIZONTAL",
+          "justify": "SPACE_BETWEEN",
+          "align": "CENTER",
+          "gap": 12,
+          "pad": [
+            14,
+            24
+          ],
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "fill": "surface",
+          "stroke": {
+            "token": "border",
+            "sides": "BOTTOM"
+          },
+          "radius": 8,
+          "children": [
+            {
+              "id": "frame_wb712m_g2z0",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "HORIZONTAL",
+              "align": "CENTER",
+              "gap": 10,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "vector_3b9ggl_g2z0",
+                  "t": "VECTOR",
+                  "n": "VECTOR",
+                  "gap": 12,
+                  "size": [
+                    "FIXED",
+                    "FIXED"
+                  ],
+                  "w": 20,
+                  "h": 20,
+                  "fill": "primary",
+                  "icon": "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm13 5h5"
+                },
+                {
+                  "id": "text_airr05_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Aether Terminal",
+                  "textStyle": {
+                    "size": 16,
+                    "weight": 700,
+                    "line": 22
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_n3hu7r_g2z0",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "HORIZONTAL",
+              "gap": 20,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "text_ujhc6q_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "text": "Spot Markets",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_b0xdn1_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Perpetuals",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_kulyzo_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Yield Pools",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_52uanv_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Portfolio",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_pabwnq_g2z0",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "VERTICAL",
+              "gap": 12,
+              "pad": [
+                8,
+                16
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surfaceAlt",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 6,
+              "children": [
+                {
+                  "id": "text_9wr21c_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "0x7F21...3B42 · $142.8k",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 600,
+                    "line": 16
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frame_lwlp0b_g2z0",
+          "t": "FRAME",
+          "n": "Balance & KPI Strip",
+          "layout": "HORIZONTAL",
+          "wrap": "WRAP",
+          "gap": 16,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "children": [
+            {
+              "id": "frame_cbi3zl_g2z0",
+              "t": "FRAME",
+              "n": "Net Asset Value Hero Card",
+              "layout": "VERTICAL",
+              "gap": 8,
+              "pad": 22,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 12,
+              "children": [
+                {
+                  "id": "text_pfrwb3_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "TOTAL NET ASSET VALUE",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 600,
+                    "line": 15
+                  }
+                },
+                {
+                  "id": "text_wa66l1_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "$142,890.45",
+                  "textStyle": {
+                    "size": 30,
+                    "weight": 700,
+                    "line": 41
+                  }
+                },
+                {
+                  "id": "text_axu0i0_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "text": "+$8,410.20 (+6.24%) past 24h",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 600,
+                    "line": 16
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_g8o2lj_g2z0",
+              "t": "FRAME",
+              "n": "BTC Card",
+              "layout": "VERTICAL",
+              "gap": 6,
+              "pad": 18,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 12,
+              "children": [
+                {
+                  "id": "text_rbs3m8_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Bitcoin · BTC",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 500,
+                    "line": 16
+                  }
+                },
+                {
+                  "id": "text_yuwzsv_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "$96,420.00",
+                  "textStyle": {
+                    "size": 22,
+                    "weight": 700,
+                    "line": 30
+                  }
+                },
+                {
+                  "id": "text_lcdhok_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "text": "+3.42% 24h volume",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 500,
+                    "line": 15
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_l5zrf4_g2z0",
+              "t": "FRAME",
+              "n": "ETH Card",
+              "layout": "VERTICAL",
+              "gap": 6,
+              "pad": 18,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 12,
+              "children": [
+                {
+                  "id": "text_qg3n9e_g2z0",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Ethereum · ETH",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 500,
+                    "line": 16
+                  }
+                },
+                {
+                  "id": "text_077ak9_g2z1",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "$3,480.12",
+                  "textStyle": {
+                    "size": 22,
+                    "weight": 700,
+                    "line": 30
+                  }
+                },
+                {
+                  "id": "text_y8j93b_g2z1",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "text": "+5.18% 24h volume",
+                  "textStyle": {
+                    "size": 11,
+                    "weight": 500,
+                    "line": 15
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "variables": {
+      "mode": "dark",
+      "kit": "saas-wireframe",
+      "paletteName": "Monochrome",
+      "bg": "#0a0a0a",
+      "surface": "#141414",
+      "surfaceAlt": "#202020",
+      "text": "#f5f5f5",
+      "textMuted": "#9ca3af",
+      "primary": "#f5f5f5",
+      "primaryText": "#0a0a0a",
+      "border": "#262626",
+      "radiusBase": 8,
+      "spacingScale": 0.9,
+      "fontDisplay": "Plus Jakarta Sans",
+      "fontBody": "Public Sans"
+    },
+    "createdAt": "2026-12-08T08:18:18.239Z"
+  },
+  {
+    "id": "corpus_ecommerce_showcase",
+    "title": "Atelier Curated Storefront",
+    "prompt": "Modern architectural lighting e-commerce store with hero banner, category filters, and product showcase cards",
+    "kit": "simple-ds",
+    "viewport": "desktop",
+    "mode": "light",
+    "nodeCount": 18,
+    "integrityPct": 60,
+    "tokenRecoveryPct": 100,
+    "skeleCode": {
+      "id": "frame_8ex456_g2z1",
+      "t": "FRAME",
+      "n": "Atelier Curated Storefront",
+      "layout": "VERTICAL",
+      "align": "STRETCH",
+      "gap": 24,
+      "pad": [
+        28,
+        32
+      ],
+      "size": [
+        "FIXED",
+        "HUG"
+      ],
+      "w": 1200,
+      "fill": "bg",
+      "clip": true,
+      "children": [
+        {
+          "id": "component_noi6t1_g2z1",
+          "t": "COMPONENT",
+          "n": "Store Navigation",
+          "layout": "HORIZONTAL",
+          "justify": "SPACE_BETWEEN",
+          "align": "CENTER",
+          "gap": 12,
+          "pad": [
+            16,
+            24
+          ],
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "fill": "surface",
+          "stroke": {
+            "token": "border",
+            "sides": "BOTTOM"
+          },
+          "radius": 12,
+          "children": [
+            {
+              "id": "text_dif2sw_g2z1",
+              "t": "TEXT",
+              "n": "TEXT",
+              "gap": 12,
+              "size": [
+                "HUG",
+                "HUG"
+              ],
+              "fill": "text",
+              "text": "Atelier Forma",
+              "textStyle": {
+                "size": 18,
+                "weight": 700,
+                "line": 24
+              }
+            },
+            {
+              "id": "frame_57acci_g2z2",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "HORIZONTAL",
+              "gap": 24,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "text_dslobs_g2z2",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "text": "Lighting",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_p034ob_g2z2",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Cast Bronze",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_pcn1po_g2z2",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Stone Objects",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_mmfi07_g2z2",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "textMuted",
+                  "text": "Studio Journal",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_l3ygr4_g2z2",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "VERTICAL",
+              "gap": 12,
+              "pad": [
+                8,
+                16
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "primary",
+              "radius": 8,
+              "children": [
+                {
+                  "id": "text_4u21u8_g2z2",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "primaryText",
+                  "text": "Cart (2 items)",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frame_o6lo7h_g2z2",
+          "t": "FRAME",
+          "n": "Curated Hero",
+          "layout": "VERTICAL",
+          "gap": 12,
+          "pad": 32,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "fill": "surface",
+          "stroke": {
+            "token": "border"
+          },
+          "radius": 16,
+          "children": [
+            {
+              "id": "text_otw5vg_g2z2",
+              "t": "TEXT",
+              "n": "TEXT",
+              "gap": 12,
+              "size": [
+                "HUG",
+                "HUG"
+              ],
+              "fill": "text",
+              "text": "Architectural Lighting & Studio Objects",
+              "textStyle": {
+                "size": 28,
+                "weight": 700,
+                "line": 38
+              }
+            },
+            {
+              "id": "text_onpd4g_g2z2",
+              "t": "TEXT",
+              "n": "TEXT",
+              "gap": 12,
+              "size": [
+                "HUG",
+                "HUG"
+              ],
+              "fill": "textMuted",
+              "text": "Hand-finished travertine, cast bronze, and mouth-blown opal glass engineered for enduring spaces.",
+              "textStyle": {
+                "size": 14,
+                "weight": 400,
+                "line": 22
+              }
+            },
+            {
+              "id": "frame_chsaiq_g2z2",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "HORIZONTAL",
+              "gap": 12,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "frame_4yqg87_g2z2",
+                  "t": "FRAME",
+                  "n": "FRAME",
+                  "layout": "VERTICAL",
+                  "gap": 12,
+                  "pad": [
+                    10,
+                    20
+                  ],
+                  "size": [
+                    "FILL",
+                    "HUG"
+                  ],
+                  "fill": "primary",
+                  "radius": 8,
+                  "children": [
+                    {
+                      "id": "text_pd4jay_g2z2",
+                      "t": "TEXT",
+                      "n": "TEXT",
+                      "gap": 12,
+                      "size": [
+                        "HUG",
+                        "HUG"
+                      ],
+                      "fill": "primaryText",
+                      "text": "Explore Collection",
+                      "textStyle": {
+                        "size": 13,
+                        "weight": 600,
+                        "line": 18
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "frame_mgg651_g2z2",
+                  "t": "FRAME",
+                  "n": "FRAME",
+                  "layout": "VERTICAL",
+                  "gap": 12,
+                  "pad": [
+                    10,
+                    20
+                  ],
+                  "size": [
+                    "FILL",
+                    "HUG"
+                  ],
+                  "fill": "surfaceAlt",
+                  "stroke": {
+                    "token": "border"
+                  },
+                  "radius": 8,
+                  "children": [
+                    {
+                      "id": "text_x42mmy_g2z2",
+                      "t": "TEXT",
+                      "n": "TEXT",
+                      "gap": 12,
+                      "size": [
+                        "HUG",
+                        "HUG"
+                      ],
+                      "fill": "text",
+                      "text": "Studio Philosophy",
+                      "textStyle": {
+                        "size": 13,
+                        "weight": 500,
+                        "line": 18
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "variables": {
+      "mode": "light",
+      "kit": "simple-ds",
+      "paletteName": "Studio Cobalt",
+      "bg": "#f8fafc",
+      "surface": "#ffffff",
+      "surfaceAlt": "#f1f5f9",
+      "text": "#0f172a",
+      "textMuted": "#64748b",
+      "primary": "#0d99ff",
+      "primaryText": "#ffffff",
+      "border": "#e2e8f0",
+      "radiusBase": 12,
+      "spacingScale": 1,
+      "fontDisplay": "Plus Jakarta Sans",
+      "fontBody": "Public Sans"
+    },
+    "createdAt": "2026-12-08T08:18:18.239Z"
+  },
+  {
+    "id": "corpus_mobile_wallet",
+    "title": "Mobile Treasury Wallet",
+    "prompt": "Fintech mobile wallet screen with balance hero card, quick action buttons, and recent transaction list",
+    "kit": "mobile-app",
+    "viewport": "mobile",
+    "mode": "light",
+    "nodeCount": 27,
+    "integrityPct": 85,
+    "tokenRecoveryPct": 100,
+    "skeleCode": {
+      "id": "frame_e01x09_g2z2",
+      "t": "FRAME",
+      "n": "Mobile Treasury Wallet",
+      "layout": "VERTICAL",
+      "align": "STRETCH",
+      "gap": 16,
+      "pad": [
+        20,
+        16
+      ],
+      "size": [
+        "FIXED",
+        "HUG"
+      ],
+      "w": 390,
+      "fill": "bg",
+      "clip": true,
+      "children": [
+        {
+          "id": "frame_qf2s21_g2z2",
+          "t": "FRAME",
+          "n": "Status Header",
+          "layout": "HORIZONTAL",
+          "justify": "SPACE_BETWEEN",
+          "align": "CENTER",
+          "gap": 12,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "children": [
+            {
+              "id": "frame_fjide7_g2z2",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "HORIZONTAL",
+              "align": "CENTER",
+              "gap": 10,
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "ellipse_zzprf1_g2z2",
+                  "t": "ELLIPSE",
+                  "n": "ELLIPSE",
+                  "gap": 12,
+                  "size": [
+                    "FILL",
+                    "HUG"
+                  ],
+                  "fill": "surfaceAlt"
+                },
+                {
+                  "id": "text_ed0mj5_g2z2",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Welcome back, Sarah",
+                  "textStyle": {
+                    "size": 14,
+                    "weight": 600,
+                    "line": 19
+                  }
+                }
+              ]
+            },
+            {
+              "id": "vector_1no34t_g2z3",
+              "t": "VECTOR",
+              "n": "VECTOR",
+              "gap": 12,
+              "size": [
+                "FIXED",
+                "FIXED"
+              ],
+              "w": 20,
+              "h": 20,
+              "fill": "textMuted",
+              "icon": "M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9m-4.27 13a2 2 0 0 1-3.46 0"
+            }
+          ]
+        },
+        {
+          "id": "frame_ii23ze_g2z3",
+          "t": "FRAME",
+          "n": "Balance Hero Card",
+          "layout": "VERTICAL",
+          "gap": 10,
+          "pad": 22,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "fill": "primary",
+          "radius": 16,
+          "children": [
+            {
+              "id": "text_b7pi2g_g2z3",
+              "t": "TEXT",
+              "n": "TEXT",
+              "gap": 12,
+              "size": [
+                "HUG",
+                "HUG"
+              ],
+              "fill": "primaryText",
+              "text": "TOTAL SPENDING BALANCE",
+              "textStyle": {
+                "size": 11,
+                "weight": 600,
+                "line": 15
+              }
+            },
+            {
+              "id": "text_po43p6_g2z3",
+              "t": "TEXT",
+              "n": "TEXT",
+              "gap": 12,
+              "size": [
+                "HUG",
+                "HUG"
+              ],
+              "fill": "primaryText",
+              "text": "$24,680.50",
+              "textStyle": {
+                "size": 30,
+                "weight": 700,
+                "line": 41
+              }
+            },
+            {
+              "id": "text_d6kcm3_g2z3",
+              "t": "TEXT",
+              "n": "TEXT",
+              "gap": 12,
+              "size": [
+                "HUG",
+                "HUG"
+              ],
+              "fill": "primaryText",
+              "text": "Visa Platinum ···· 4819",
+              "textStyle": {
+                "size": 12,
+                "weight": 500,
+                "line": 16
+              }
+            }
+          ]
+        },
+        {
+          "id": "frame_mnkwm5_g2z3",
+          "t": "FRAME",
+          "n": "Quick Actions Strip",
+          "layout": "HORIZONTAL",
+          "justify": "SPACE_BETWEEN",
+          "gap": 12,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "children": [
+            {
+              "id": "frame_oqxtry_g2z3",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "VERTICAL",
+              "gap": 12,
+              "pad": [
+                10,
+                14
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 10,
+              "children": [
+                {
+                  "id": "text_1wy2s7_g2z3",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Send",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 600,
+                    "line": 16
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_5700wz_g2z3",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "VERTICAL",
+              "gap": 12,
+              "pad": [
+                10,
+                14
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 10,
+              "children": [
+                {
+                  "id": "text_am7fi7_g2z3",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Request",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 600,
+                    "line": 16
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_3wkx6k_g2z3",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "VERTICAL",
+              "gap": 12,
+              "pad": [
+                10,
+                14
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 10,
+              "children": [
+                {
+                  "id": "text_3cfd34_g2z3",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Pay Bill",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 600,
+                    "line": 16
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_fqre4m_g2z3",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "VERTICAL",
+              "gap": 12,
+              "pad": [
+                10,
+                14
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "fill": "surface",
+              "stroke": {
+                "token": "border"
+              },
+              "radius": 10,
+              "children": [
+                {
+                  "id": "text_gvxy1p_g2z3",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Analytics",
+                  "textStyle": {
+                    "size": 12,
+                    "weight": 600,
+                    "line": 16
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frame_yz24sf_g2z3",
+          "t": "FRAME",
+          "n": "Recent Transactions",
+          "layout": "VERTICAL",
+          "gap": 8,
+          "pad": 16,
+          "size": [
+            "FILL",
+            "HUG"
+          ],
+          "fill": "surface",
+          "stroke": {
+            "token": "border"
+          },
+          "radius": 12,
+          "children": [
+            {
+              "id": "text_zyehri_g2z3",
+              "t": "TEXT",
+              "n": "TEXT",
+              "gap": 12,
+              "size": [
+                "HUG",
+                "HUG"
+              ],
+              "fill": "text",
+              "text": "Recent Activity",
+              "textStyle": {
+                "size": 14,
+                "weight": 700,
+                "line": 19
+              }
+            },
+            {
+              "id": "frame_89i3ps_g2z3",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "HORIZONTAL",
+              "justify": "SPACE_BETWEEN",
+              "gap": 12,
+              "pad": [
+                8,
+                0
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "text_cf7d7q_g2z3",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Figma Pro Subscription",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_g678u0_g2z3",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "-$15.00",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                }
+              ]
+            },
+            {
+              "id": "frame_3ecqvz_g2z3",
+              "t": "FRAME",
+              "n": "FRAME",
+              "layout": "HORIZONTAL",
+              "justify": "SPACE_BETWEEN",
+              "gap": 12,
+              "pad": [
+                8,
+                0
+              ],
+              "size": [
+                "FILL",
+                "HUG"
+              ],
+              "children": [
+                {
+                  "id": "text_8m8srd_g2z3",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "Whole Foods Market",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 500,
+                    "line": 18
+                  }
+                },
+                {
+                  "id": "text_u26610_g2z3",
+                  "t": "TEXT",
+                  "n": "TEXT",
+                  "gap": 12,
+                  "size": [
+                    "HUG",
+                    "HUG"
+                  ],
+                  "fill": "text",
+                  "text": "-$64.20",
+                  "textStyle": {
+                    "size": 13,
+                    "weight": 600,
+                    "line": 18
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "variables": {
+      "mode": "light",
+      "kit": "mobile-app",
+      "paletteName": "Emerald Ops",
+      "bg": "#f7faf8",
+      "surface": "#ffffff",
+      "surfaceAlt": "#edf5f0",
+      "text": "#0d1f16",
+      "textMuted": "#52685d",
+      "primary": "#059669",
+      "primaryText": "#ffffff",
+      "border": "#d7e7de",
+      "radiusBase": 16,
+      "spacingScale": 1,
+      "fontDisplay": "Plus Jakarta Sans",
+      "fontBody": "Public Sans"
+    },
+    "createdAt": "2026-12-08T08:18:18.239Z"
+  }
+]

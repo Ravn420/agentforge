@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   resolvePaintColor,
+  resolvePaintBackground,
   hexWithOpacity,
   type DesignNode,
   type DesignVariables,
@@ -10,13 +11,17 @@ interface DesignCanvasNodeProps {
   node: DesignNode;
   vars: DesignVariables;
   selectedId: string | null;
+  selectedIds?: string[];
   hoveredId: string | null;
   editingTextId: string | null;
   isRoot?: boolean;
   parentLayout?: "NONE" | "HORIZONTAL" | "VERTICAL";
   zoom: number;
   activeTool: string;
-  onSelect: (id: string) => void;
+  showLayoutGuides?: boolean;
+  auditErrorNodeIds?: Set<string>;
+  auditWarnNodeIds?: Set<string>;
+  onSelect: (id: string, shiftKey?: boolean) => void;
   onHover: (id: string | null) => void;
   onStartEditText: (id: string | null) => void;
   onUpdateNode: (id: string, patch: Partial<DesignNode>) => void;
@@ -48,16 +53,23 @@ function mapAlign(align?: DesignNode["counterAxisAlignItems"]): React.CSSPropert
   }
 }
 
-export const DesignCanvasNode: React.FC<DesignCanvasNodeProps> = ({
+const DEFAULT_VECTOR_SVG_PATH =
+  "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z";
+
+const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
   node,
   vars,
   selectedId,
+  selectedIds,
   hoveredId,
   editingTextId,
   isRoot = false,
   parentLayout = "VERTICAL",
   zoom,
   activeTool,
+  showLayoutGuides = false,
+  auditErrorNodeIds,
+  auditWarnNodeIds,
   onSelect,
   onHover,
   onStartEditText,
@@ -77,110 +89,184 @@ export const DesignCanvasNode: React.FC<DesignCanvasNodeProps> = ({
     }
   }, [editingTextId, node.id]);
 
-  if (node.visible === false) return null;
-
-  const isSelected = selectedId === node.id;
-  const isHovered = hoveredId === node.id && !isSelected;
-  const isEditing = editingTextId === node.id;
-  const isInteractiveTool = activeTool === "select";
-
-  const fill = node.fills?.[0];
-  const fillColor = fill ? hexWithOpacity(resolvePaintColor(fill, vars), fill.opacity ?? 1) : undefined;
-  const stroke = node.strokes?.[0];
-  const strokeColor = stroke ? hexWithOpacity(resolvePaintColor(stroke, vars), stroke.opacity ?? 1) : undefined;
-  const hasStroke = Boolean(stroke && (node.strokeWeight ?? 1) > 0 && strokeColor && strokeColor !== "transparent");
-
-  const shadow = node.effects?.find((e) => e.visible !== false && e.type === "DROP_SHADOW");
   const lm = node.layoutMode || "NONE";
+  const isAbsoluteInParent = !isRoot && (parentLayout === "NONE" || node.layoutPositioning === "ABSOLUTE");
 
-  const boxStyle: React.CSSProperties = {
-    boxSizing: "border-box",
-    position: !isRoot && parentLayout === "NONE" ? "absolute" : "relative",
-    ...( !isRoot && parentLayout === "NONE" ? { left: node.x || 0, top: node.y || 0 } : {} ),
-    opacity: typeof node.opacity === "number" ? node.opacity : 1,
-  };
+  const boxStyle = useMemo<React.CSSProperties>(() => {
+    const fill = node.fills?.[0];
+    const fillColor = fill ? hexWithOpacity(resolvePaintColor(fill, vars), fill.opacity ?? 1) : undefined;
+    const fillBg = fill ? resolvePaintBackground(fill, vars) : undefined;
+    const stroke = node.strokes?.[0];
+    const strokeColor = stroke ? hexWithOpacity(resolvePaintColor(stroke, vars), stroke.opacity ?? 1) : undefined;
+    const hasStroke = Boolean(
+      stroke && (node.strokeWeight ?? 1) > 0 && strokeColor && strokeColor !== "transparent"
+    );
 
-  if (node.type === "TEXT") {
-    const ts = node.textStyle || { fontSize: 14, fontWeight: 400, lineHeight: 20 };
-    boxStyle.color = fillColor || vars.text;
-    boxStyle.fontFamily = `'${ts.fontFamily || vars.fontBody}', system-ui, sans-serif`;
-    boxStyle.fontSize = `${ts.fontSize}px`;
-    boxStyle.fontWeight = ts.fontWeight;
-    boxStyle.lineHeight = `${ts.lineHeight}px`;
-    if (ts.letterSpacing) boxStyle.letterSpacing = `${ts.letterSpacing}px`;
-    boxStyle.textAlign = ts.textAlign === "CENTER" ? "center" : ts.textAlign === "RIGHT" ? "right" : "left";
-    boxStyle.whiteSpace = "pre-line";
-    boxStyle.wordBreak = "break-word";
-    if (node.layoutSizingHorizontal === "FILL") {
-      boxStyle.width = parentLayout === "HORIZONTAL" ? undefined : "100%";
-      if (parentLayout === "HORIZONTAL") {
-        boxStyle.flex = "1 1 0%";
-        boxStyle.minWidth = 0;
+    const style: React.CSSProperties = {
+      boxSizing: "border-box",
+      position: isAbsoluteInParent ? "absolute" : "relative",
+      ...(isAbsoluteInParent ? { left: node.x || 0, top: node.y || 0, zIndex: 10 } : {}),
+      opacity: typeof node.opacity === "number" ? node.opacity : 1,
+      ...(node.blendMode && node.blendMode !== "NORMAL"
+        ? { mixBlendMode: node.blendMode.toLowerCase() as React.CSSProperties["mixBlendMode"] }
+        : {}),
+    };
+
+    if (node.type === "TEXT") {
+      const ts = node.textStyle || { fontSize: 14, fontWeight: 400, lineHeight: 20 };
+      style.color = fillColor || vars.text;
+      style.fontFamily = `'${ts.fontFamily || vars.fontBody}', system-ui, sans-serif`;
+      style.fontSize = `${ts.fontSize}px`;
+      style.fontWeight = ts.fontWeight;
+      style.lineHeight = `${ts.lineHeight}px`;
+      if (ts.letterSpacing) style.letterSpacing = `${ts.letterSpacing}px`;
+      if (ts.textTransform && ts.textTransform !== "NONE") {
+        style.textTransform = ts.textTransform.toLowerCase() as React.CSSProperties["textTransform"];
       }
-    } else if (node.layoutSizingHorizontal === "FIXED") {
-      boxStyle.width = `${node.width}px`;
-    } else {
-      boxStyle.width = "fit-content";
+      style.textAlign =
+        ts.textAlign === "CENTER" ? "center" : ts.textAlign === "RIGHT" ? "right" : "left";
+      style.whiteSpace = "pre-line";
+      style.wordBreak = "break-word";
+      if (node.layoutSizingHorizontal === "FILL") {
+        style.width = parentLayout === "HORIZONTAL" ? undefined : "100%";
+        if (parentLayout === "HORIZONTAL") {
+          style.flex = "1 1 0%";
+          style.minWidth = 0;
+        }
+      } else if (node.layoutSizingHorizontal === "FIXED") {
+        style.width = `${node.width}px`;
+      } else {
+        style.width = "fit-content";
+      }
+      return style;
     }
-  } else {
-    // Frame / Shape / Component / Instance sizing
-    if (isRoot || node.layoutSizingHorizontal === "FIXED" || parentLayout === "NONE") {
-      boxStyle.width = `${node.width}px`;
-      if (parentLayout === "HORIZONTAL") boxStyle.flexShrink = 0;
+
+    if (node.type === "VECTOR") {
+      style.width = `${Math.round(node.width)}px`;
+      style.height = `${Math.round(node.height)}px`;
+      style.flexShrink = 0;
+      style.display = "flex";
+      style.alignItems = "center";
+      style.justifyContent = "center";
+      return style;
+    }
+
+    if (isRoot || node.layoutSizingHorizontal === "FIXED" || isAbsoluteInParent) {
+      style.width = `${node.width}px`;
+      if (parentLayout === "HORIZONTAL" && !isAbsoluteInParent) style.flexShrink = 0;
     } else if (node.layoutSizingHorizontal === "FILL") {
       if (parentLayout === "HORIZONTAL") {
-        boxStyle.flex = "1 1 0%";
-        boxStyle.minWidth = 0;
+        style.flex = "1 1 0%";
+        style.minWidth = 0;
       } else {
-        boxStyle.width = "100%";
+        style.width = "100%";
       }
     } else {
-      boxStyle.width = "fit-content";
+      style.width = "fit-content";
     }
 
-    if (isRoot || node.layoutSizingVertical === "FIXED" || parentLayout === "NONE") {
-      boxStyle.height = `${node.height}px`;
-      if (parentLayout === "VERTICAL") boxStyle.flexShrink = 0;
+    if (isRoot) {
+      if (node.layoutSizingVertical === "HUG") {
+        style.minHeight = `${node.minHeight || node.height}px`;
+        style.height = "fit-content";
+      } else {
+        style.height = `${node.height}px`;
+      }
+    } else if (node.layoutSizingVertical === "FIXED" || isAbsoluteInParent) {
+      style.height = `${node.height}px`;
+      if (parentLayout === "VERTICAL" && !isAbsoluteInParent) style.flexShrink = 0;
     } else if (node.layoutSizingVertical === "FILL") {
       if (parentLayout === "VERTICAL") {
-        boxStyle.flex = "1 1 0%";
-        boxStyle.minHeight = 0;
+        style.flex = "1 1 0%";
+        style.minHeight = 0;
       } else {
-        boxStyle.height = "100%";
+        style.height = "100%";
       }
     } else {
-      boxStyle.height = "fit-content";
+      style.height = "fit-content";
+      if (node.minHeight && node.minHeight > 0) {
+        style.minHeight = `${node.minHeight}px`;
+      }
     }
 
     if (lm === "HORIZONTAL" || lm === "VERTICAL") {
-      boxStyle.display = "flex";
-      boxStyle.flexDirection = lm === "HORIZONTAL" ? "row" : "column";
-      boxStyle.justifyContent = mapJustify(node.primaryAxisAlignItems);
-      boxStyle.alignItems = mapAlign(node.counterAxisAlignItems);
-      boxStyle.gap = `${node.itemSpacing || 0}px`;
+      style.display = "flex";
+      style.flexDirection = lm === "HORIZONTAL" ? "row" : "column";
+      style.justifyContent = mapJustify(node.primaryAxisAlignItems);
+      style.alignItems = mapAlign(node.counterAxisAlignItems);
+      if (node.layoutWrap === "WRAP") {
+        style.flexWrap = "wrap";
+        style.columnGap = `${node.itemSpacing || 0}px`;
+        style.rowGap = `${node.counterAxisSpacing ?? node.itemSpacing ?? 0}px`;
+      } else {
+        style.gap = `${node.itemSpacing || 0}px`;
+      }
     }
 
     if (node.paddingTop || node.paddingRight || node.paddingBottom || node.paddingLeft) {
-      boxStyle.padding = `${node.paddingTop || 0}px ${node.paddingRight || 0}px ${node.paddingBottom || 0}px ${node.paddingLeft || 0}px`;
+      style.padding = `${node.paddingTop || 0}px ${node.paddingRight || 0}px ${node.paddingBottom || 0}px ${node.paddingLeft || 0}px`;
     }
 
-    if (fillColor && fillColor !== "transparent") boxStyle.backgroundColor = fillColor;
+    if (fill?.type === "GRADIENT_LINEAR" && fillBg && fillBg !== "transparent") {
+      style.background = fillBg;
+    } else if (fillColor && fillColor !== "transparent") {
+      style.backgroundColor = fillColor;
+    }
+
     if (hasStroke && strokeColor) {
-      boxStyle.border = `${node.strokeWeight || 1}px solid ${strokeColor}`;
+      const borderDecl = `${node.strokeWeight || 1}px solid ${strokeColor}`;
+      if (node.strokeSides === "TOP") style.borderTop = borderDecl;
+      else if (node.strokeSides === "BOTTOM") style.borderBottom = borderDecl;
+      else if (node.strokeSides === "LEFT") style.borderLeft = borderDecl;
+      else if (node.strokeSides === "RIGHT") style.borderRight = borderDecl;
+      else style.border = borderDecl;
     }
+
     if (node.type === "ELLIPSE") {
-      boxStyle.borderRadius = "9999px";
+      style.borderRadius = "9999px";
+    } else if (node.cornerRadii) {
+      const { topLeft, topRight, bottomRight, bottomLeft } = node.cornerRadii;
+      style.borderRadius = `${topLeft}px ${topRight}px ${bottomRight}px ${bottomLeft}px`;
     } else if (node.cornerRadius) {
-      boxStyle.borderRadius = `${node.cornerRadius}px`;
+      style.borderRadius = `${node.cornerRadius}px`;
     }
-    if (node.clipsContent) boxStyle.overflow = "hidden";
-    if (shadow) {
-      boxStyle.boxShadow = `${shadow.offsetX}px ${shadow.offsetY}px ${shadow.blur}px ${shadow.spread || 0}px ${shadow.color}`;
+    if (node.clipsContent) style.overflow = "hidden";
+
+    const activeShadows = (node.effects || []).filter(
+      (e) => e.visible !== false && (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW")
+    );
+    if (activeShadows.length > 0) {
+      style.boxShadow = activeShadows
+        .map(
+          (e) =>
+            `${e.type === "INNER_SHADOW" ? "inset " : ""}${e.offsetX}px ${e.offsetY}px ${e.blur}px ${
+              e.spread || 0
+            }px ${e.color}`
+        )
+        .join(", ");
     }
-  }
+    const layerBlur = node.effects?.find((e) => e.visible !== false && e.type === "LAYER_BLUR");
+    if (layerBlur && layerBlur.blur > 0) {
+      style.filter = `blur(${layerBlur.blur}px)`;
+    }
+    const bgBlur = node.effects?.find((e) => e.visible !== false && e.type === "BACKGROUND_BLUR");
+    if (bgBlur && bgBlur.blur > 0) {
+      style.backdropFilter = `blur(${bgBlur.blur}px)`;
+    }
+    return style;
+  }, [isAbsoluteInParent, isRoot, lm, node, parentLayout, vars]);
+
+  if (node.visible === false) return null;
+
+  const isSelected = selectedId === node.id || Boolean(selectedIds?.includes(node.id));
+  const isHovered = hoveredId === node.id && !isSelected;
+  const isEditing = editingTextId === node.id;
+  const isInteractiveTool = activeTool === "select";
+  const hasAuditError = Boolean(!isRoot && auditErrorNodeIds?.has(node.id));
+  const hasAuditWarn = Boolean(!isRoot && !hasAuditError && auditWarnNodeIds?.has(node.id));
 
   const startDragMove = (e: React.MouseEvent) => {
-    if (!isInteractiveTool || node.locked || isRoot || parentLayout !== "NONE" || isEditing) return;
+    if (!isInteractiveTool || node.locked || isRoot || !isAbsoluteInParent || isEditing) return;
     e.stopPropagation();
     const startX = e.clientX;
     const startY = e.clientY;
@@ -254,7 +340,7 @@ export const DesignCanvasNode: React.FC<DesignCanvasNodeProps> = ({
   const handleClick = (e: React.MouseEvent) => {
     if (!isInteractiveTool) return;
     e.stopPropagation();
-    onSelect(node.id);
+    onSelect(node.id, e.shiftKey);
   };
 
   const handleDoubleClick = (e: React.MouseEvent) => {
@@ -263,7 +349,7 @@ export const DesignCanvasNode: React.FC<DesignCanvasNodeProps> = ({
     if (node.type === "TEXT" && !node.locked) {
       onStartEditText(node.id);
     } else {
-      onSelect(node.id);
+      onSelect(node.id, e.shiftKey);
     }
   };
 
@@ -321,6 +407,24 @@ export const DesignCanvasNode: React.FC<DesignCanvasNodeProps> = ({
         />
       ) : node.type === "TEXT" ? (
         node.characters || ""
+      ) : node.type === "VECTOR" ? (
+        <svg
+          viewBox="0 0 24 24"
+          width="100%"
+          height="100%"
+          fill="none"
+          stroke={
+            node.fills?.[0]
+              ? hexWithOpacity(resolvePaintColor(node.fills[0], vars), node.fills[0].opacity ?? 1)
+              : vars.text
+          }
+          strokeWidth={Math.max(1.5, Math.min(3, node.strokeWeight || 2))}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d={node.svgPath || DEFAULT_VECTOR_SVG_PATH} />
+        </svg>
       ) : (
         node.children?.map((child) => (
           <DesignCanvasNode
@@ -328,17 +432,44 @@ export const DesignCanvasNode: React.FC<DesignCanvasNodeProps> = ({
             node={child}
             vars={vars}
             selectedId={selectedId}
+            selectedIds={selectedIds}
             hoveredId={hoveredId}
             editingTextId={editingTextId}
             parentLayout={lm}
             zoom={zoom}
             activeTool={activeTool}
+            showLayoutGuides={showLayoutGuides}
+            auditErrorNodeIds={auditErrorNodeIds}
+            auditWarnNodeIds={auditWarnNodeIds}
             onSelect={onSelect}
             onHover={onHover}
             onStartEditText={onStartEditText}
             onUpdateNode={onUpdateNode}
           />
         ))
+      )}
+
+      {/* Auto Layout Padding & Guides Overlay */}
+      {showLayoutGuides && (lm === "HORIZONTAL" || lm === "VERTICAL") && (isSelected || isHovered) && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10"
+          style={{
+            borderTop: `${node.paddingTop || 0}px solid rgba(244, 63, 94, 0.14)`,
+            borderRight: `${node.paddingRight || 0}px solid rgba(244, 63, 94, 0.14)`,
+            borderBottom: `${node.paddingBottom || 0}px solid rgba(244, 63, 94, 0.14)`,
+            borderLeft: `${node.paddingLeft || 0}px solid rgba(244, 63, 94, 0.14)`,
+          }}
+        />
+      )}
+
+      {/* Deterministic Drift / Contrast Warning Outline */}
+      {showLayoutGuides && !isSelected && (hasAuditError || hasAuditWarn) && (
+        <div
+          className="pointer-events-none absolute inset-0 z-15"
+          style={{
+            border: `1.5px dashed ${hasAuditError ? "#e11d48" : "#d97706"}`,
+          }}
+        />
       )}
 
       {/* Hover Outline */}
@@ -366,8 +497,10 @@ export const DesignCanvasNode: React.FC<DesignCanvasNodeProps> = ({
             className="absolute -top-5 left-0 px-1.5 py-0.5 text-[10px] font-semibold text-white rounded-xs whitespace-nowrap flex items-center gap-1"
             style={{ backgroundColor: outlineColor }}
           >
+            {node.type === "COMPONENT" ? "❖ " : node.type === "INSTANCE" ? "◇ " : ""}
             {node.name}
             {node.locked ? " (Locked)" : ""}
+            {node.interactions && node.interactions.length > 0 ? ` ⚡${node.interactions.length}` : ""}
           </span>
 
           {!isRoot && !node.locked && (
@@ -404,3 +537,5 @@ export const DesignCanvasNode: React.FC<DesignCanvasNodeProps> = ({
     </div>
   );
 };
+
+export const DesignCanvasNode = React.memo(DesignCanvasNodeInner);

@@ -1,12 +1,15 @@
 import { Router } from "express";
 import {
   ai,
+  AgentRouterError,
   GeminiContentTurn,
   incrementTotalRequests,
   getEngineMetrics,
   generateGeminiContent,
+  executeAgentRouterCompletion,
   executeVeniceCompletion,
   executeAbliterationCompletion,
+  isAgentRouterModel,
   polishModelReply,
 } from "../../server/llmService";
 import {
@@ -20,6 +23,10 @@ import {
   archiveResearchFile,
   subscribeToJob,
   generateVisualReportHtml,
+  getResearchConfig,
+  saveResearchConfig,
+  resetResearchConfig,
+  draftResearchPlan,
 } from "../../server_deep_research";
 
 const NATURAL_CHAT_SYSTEM_INSTRUCTION = [
@@ -88,6 +95,25 @@ chatResearchRouter.post("/api/chat/reply", async (req, res) => {
       });
     }
 
+    if (isAgentRouterModel(modelId)) {
+      const messages = [
+        { role: "system", content: NATURAL_CHAT_SYSTEM_INSTRUCTION },
+        ...(Array.isArray(history) ? history : [{ role: "user", content: lastMsg }]),
+      ];
+      const arResult = await executeAgentRouterCompletion({
+        model: modelId,
+        prompt: lastMsg,
+        messages,
+      });
+      return res.json({
+        reply: arResult.text,
+        modelUsed: arResult.modelUsed,
+        protocol: arResult.protocol,
+        latencyMs: arResult.latencyMs,
+        cached: false,
+      });
+    }
+
     if (modelId.startsWith("abliteration-")) {
       const messages = [
         { role: "system", content: NATURAL_CHAT_SYSTEM_INSTRUCTION },
@@ -120,29 +146,23 @@ chatResearchRouter.post("/api/chat/reply", async (req, res) => {
       latencyMs: Date.now() - startedAt,
     });
   } catch (err: any) {
-    console.error("Chat API endpoint error:", err);
     const message = err?.message || "Failed to generate a response. Please try again.";
+    const wafBlocked = err instanceof AgentRouterError ? err.wafBlocked : Boolean(err?.wafBlocked);
+    if (wafBlocked) {
+      return res.status(200).json({ error: message, wafBlocked: true });
+    }
+    console.error("Chat API endpoint error:", err);
     return res.status(503).json({ error: message });
   }
 });
 
 chatResearchRouter.post("/api/research/plan", async (req, res) => {
-  const { query } = req.body || {};
+  const { query, category, model } = req.body || {};
   const base = String(query || "").trim().replace(/\?+$/, "") || "Research Topic";
 
   try {
-    const text = await generateGeminiContent(
-      `Create a 5-step concise research plan for: "${base}". Output ONLY a JSON array of 5 strings.`,
-      "gemini-4-hydrogen"
-    );
-    const jsonMatch = text.match(/\[[\s\S]*\]/);
-    if (jsonMatch) {
-      const parsed = JSON.parse(jsonMatch[0]);
-      if (Array.isArray(parsed) && parsed.length >= 3) {
-        return res.json({ plan: parsed });
-      }
-    }
-    return res.status(502).json({ error: "Model did not return a valid research plan array." });
+    const plan = await draftResearchPlan(ai, base, String(category || "general"), model);
+    return res.json({ plan });
   } catch (err: any) {
     return res.status(503).json({ error: err?.message || "Failed to draft research plan." });
   }
@@ -150,7 +170,7 @@ chatResearchRouter.post("/api/research/plan", async (req, res) => {
 
 chatResearchRouter.post("/api/research/start", async (req, res) => {
   try {
-    const { query, category, search_provider, max_rounds, model } = req.body || {};
+    const { query, category, search_provider, max_rounds, model, sub_questions } = req.body || {};
     if (!query || !String(query).trim()) {
       return res.status(400).json({ error: "Research query is required." });
     }
@@ -160,6 +180,7 @@ chatResearchRouter.post("/api/research/start", async (req, res) => {
       category,
       search_provider,
       max_rounds: Number(max_rounds) || 3,
+      sub_questions: Array.isArray(sub_questions) ? sub_questions : undefined,
       model,
       owner: getEngineMetrics().activeIdentityId,
       ai,
@@ -173,6 +194,7 @@ chatResearchRouter.post("/api/research/start", async (req, res) => {
       mode: "research",
       max_rounds: job.max_rounds,
       search_provider: job.search_provider,
+      sub_questions: job.sub_questions,
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {
@@ -191,6 +213,7 @@ chatResearchRouter.get("/api/research/active", (_req, res) => {
     category: j.category,
     mode: "research",
     sources_count: j.sources.length,
+    findings_count: j.findings.length,
   }));
   res.json({ active });
 });
@@ -207,10 +230,36 @@ chatResearchRouter.get("/api/research/stream/:id", (req, res) => {
   res.setHeader("Connection", "keep-alive");
   res.setHeader("X-Accel-Buffering", "no");
 
-  res.write(`data: ${JSON.stringify({ ...job.progress, status: job.status, id: job.id, category: job.category })}\n\n`);
+  res.write(
+    `data: ${JSON.stringify({
+      ...job.progress,
+      status: job.status,
+      id: job.id,
+      category: job.category,
+      sub_questions: job.sub_questions,
+      sources_count: job.sources.length,
+      findings_count: job.findings.length,
+      latest_sources: job.sources.slice(-6),
+      activity_log: job.activity_log.slice(-12),
+      error: job.error,
+    })}\n\n`
+  );
 
   if (job.status === "done" || job.status === "cancelled" || job.status === "error") {
-    res.write(`data: ${JSON.stringify({ status: job.status, final: true, sources: job.sources, report: job.report_markdown })}\n\n`);
+    res.write(
+      `data: ${JSON.stringify({
+        status: job.status,
+        final: true,
+        error: job.error,
+        message: job.progress.message,
+        sources: job.sources,
+        findings: job.findings,
+        sub_questions: job.sub_questions,
+        stats: job.stats,
+        report: job.report_markdown,
+        activity_log: job.activity_log.slice(-20),
+      })}\n\n`
+    );
     return res.end();
   }
 
@@ -236,11 +285,16 @@ chatResearchRouter.get("/api/research/status/:id", (req, res) => {
   res.json({
     session_id: job.id,
     status: job.status,
+    error: job.error,
     progress: job.progress,
     sources_count: job.sources.length,
+    findings_count: job.findings.length,
+    latest_sources: job.sources.slice(-6),
+    sub_questions: job.sub_questions,
     current_round: job.current_round,
     max_rounds: job.max_rounds,
     category: job.category,
+    activity_log: job.activity_log.slice(-12),
   });
 });
 
@@ -262,6 +316,7 @@ const handleResearchResult = (req: any, res: any) => {
     category: job.category,
     mode: "research",
     status: job.status,
+    error: job.error,
     report_html: generateVisualReportHtml(job),
   });
 };
@@ -314,4 +369,58 @@ chatResearchRouter.post("/api/research/cancel/:id", (req, res) => {
   const id = req.params.id;
   const cancelled = cancelResearchJob(id);
   res.json({ cancelled });
+});
+
+chatResearchRouter.get("/api/research/config", (_req, res) => {
+  const cfg = getResearchConfig();
+  res.json({
+    searchDepth: cfg.searchDepth,
+    defaultSearchProvider: cfg.defaultSearchProvider,
+    defaultRounds: cfg.defaultRounds,
+    extractionConcurrency: cfg.extractionConcurrency,
+    dateFreshness: cfg.dateFreshness,
+    domainAllowlist: cfg.domainAllowlist,
+    domainBlocklist: cfg.domainBlocklist,
+    hasTavilyKey: Boolean(cfg.tavilyApiKey || process.env.TAVILY_API_KEY),
+    hasBraveKey: Boolean(cfg.braveApiKey || process.env.BRAVE_API_KEY),
+    hasExaKey: Boolean(cfg.exaApiKey || process.env.EXA_API_KEY),
+  });
+});
+
+chatResearchRouter.post("/api/research/config", (req, res) => {
+  const body = req.body || {};
+  const patch: Record<string, any> = {};
+  if (body.searchDepth === "basic" || body.searchDepth === "advanced") patch.searchDepth = body.searchDepth;
+  if (typeof body.defaultSearchProvider === "string" && body.defaultSearchProvider.trim()) {
+    patch.defaultSearchProvider = body.defaultSearchProvider.trim();
+  }
+  if (typeof body.defaultRounds === "number" || typeof body.defaultRounds === "string") {
+    patch.defaultRounds = Math.min(25, Math.max(3, Number(body.defaultRounds) || 3));
+  }
+  if (typeof body.extractionConcurrency === "number" || typeof body.extractionConcurrency === "string") {
+    patch.extractionConcurrency = Math.min(4, Math.max(1, Number(body.extractionConcurrency) || 2));
+  }
+  if (["any", "day", "week", "month", "year"].includes(body.dateFreshness)) {
+    patch.dateFreshness = body.dateFreshness;
+  }
+  if (typeof body.tavilyApiKey === "string") patch.tavilyApiKey = body.tavilyApiKey.trim();
+  if (typeof body.braveApiKey === "string") patch.braveApiKey = body.braveApiKey.trim();
+  if (typeof body.exaApiKey === "string") patch.exaApiKey = body.exaApiKey.trim();
+  const updated = saveResearchConfig(patch);
+  res.json({
+    ok: true,
+    searchDepth: updated.searchDepth,
+    defaultSearchProvider: updated.defaultSearchProvider,
+    defaultRounds: updated.defaultRounds,
+    extractionConcurrency: updated.extractionConcurrency,
+    dateFreshness: updated.dateFreshness,
+    hasTavilyKey: Boolean(updated.tavilyApiKey || process.env.TAVILY_API_KEY),
+    hasBraveKey: Boolean(updated.braveApiKey || process.env.BRAVE_API_KEY),
+    hasExaKey: Boolean(updated.exaApiKey || process.env.EXA_API_KEY),
+  });
+});
+
+chatResearchRouter.post("/api/research/config/reset", (_req, res) => {
+  const cfg = resetResearchConfig();
+  res.json({ ok: true, searchDepth: cfg.searchDepth, defaultRounds: cfg.defaultRounds });
 });

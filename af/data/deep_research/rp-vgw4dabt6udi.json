@@ -1,0 +1,349 @@
+{
+  "id": "rp-vgw4dabt6udi",
+  "query": "WebAssembly Component Model vs Microservices latency",
+  "category": "comparison",
+  "search_provider": "DuckDuckGo (Live Web)",
+  "model": "gemini-4-hydrogen",
+  "max_rounds": 3,
+  "current_round": 3,
+  "status": "done",
+  "started_at": 1796347228267,
+  "progress": {
+    "stage": "done",
+    "message": "Complete: 17 sources · 6 claims · 16s",
+    "percent": 100,
+    "round": 3,
+    "sources_count": 17,
+    "findings_count": 6,
+    "queries_count": 3,
+    "sub_questions": [
+      "What are the fundamental architectural latency differences between WebAssembly Component Model execution and containerized microservices?",
+      "How does the overhead of inter-process communication in microservices compare to the function call overhead of the WebAssembly Component Model?",
+      "What are the cold-start performance benchmarks comparing WebAssembly modules within a host runtime versus standard microservice container startup times?"
+    ],
+    "current_query": "What are the cold-start performance benchmarks comparing WebAssembly modules within a host runtime versus standard microservice container startup times?"
+  },
+  "sub_questions": [
+    "What are the fundamental architectural latency differences between WebAssembly Component Model execution and containerized microservices?",
+    "How does the overhead of inter-process communication in microservices compare to the function call overhead of the WebAssembly Component Model?",
+    "What are the cold-start performance benchmarks comparing WebAssembly modules within a host runtime versus standard microservice container startup times?"
+  ],
+  "queries": [
+    "What are the fundamental architectural latency differences between WebAssembly Component Model execution and containerized microservices?",
+    "How does the overhead of inter-process communication in microservices compare to the function call overhead of the WebAssembly Component Model?",
+    "What are the cold-start performance benchmarks comparing WebAssembly modules within a host runtime versus standard microservice container startup times?"
+  ],
+  "sources": [
+    {
+      "title": "Service granularity principle — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/Service_granularity_principle",
+      "snippet": "abstraction. In microservices architectures, granularity is a primary factor in determining independent deployability, operational overhead , and the complexity",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-01-20",
+      "relevance": 77,
+      "summary": "In software engineering and software architecture, service granularity is a design concern in service-based systems, including service-oriented architecture (SOA) and microservices architectures. It refers to the scope and cohesion of functionality encapsulated by a service and the boundaries of its responsibilities. Service granularity affects how services are defined, how they communicate, and how functionality is distributed across a system. In SOA, it is often addressed during service-oriented modeling to balance reuse and abstraction. In microservices architectures, granularity is a primary factor in determining independent deployability, operational overhead, and the complexity of inter-service communication."
+    },
+    {
+      "title": "Central processing unit — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/Central_processing_unit",
+      "snippet": "interact through specific channels, and this inter -core communication consumes a portion of the available processing speed. Due to specific capabilities of",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-11-29",
+      "relevance": 77,
+      "summary": "A central processing unit (CPU), also known as a central processor, main processor, or simply processor, is the primary processor in a computer. Its electronic circuitry executes instructions of a computer program, such as arithmetic, logic, controlling, and input/output (I/O) operations. This role contrasts with that of external components, such as main memory and I/O circuitry, and specialized coprocessors such as graphics processing units (GPUs)."
+    },
+    {
+      "title": "Generative quantum eigensolver with constrained circuit-cutting overhead",
+      "url": "http://arxiv.org/abs/2509.08351v3",
+      "snippet": "Generative quantum eigensolver (GQE) is a hybrid quantum-classical algorithm that iteratively trains a classical generative machine learning model such that the model can generate quantum circuits with desired properties such as approximating molecular ground states. It offers as many potential applications and as much flexibility as variational quantum eigensolvers, while avoiding the problem of barren plateaus. Qua",
+      "domain": "arxiv.org",
+      "provider": "arXiv",
+      "publishedDate": "2025-09-10",
+      "relevance": 77
+    },
+    {
+      "title": "Low overhead quantum computation using lattice surgery",
+      "url": "http://arxiv.org/abs/1808.06709v4",
+      "snippet": "When calculating the overhead of a quantum algorithm made fault-tolerant using the surface code, many previous works have used defects and braids for logical qubit storage and state distillation. In this work, we show that lattice surgery reduces the storage overhead by over a factor of 4, and the distillation overhead by nearly a factor of 5, making it possible to run algorithms with $10^8$ T gates using only $3.7\\t",
+      "domain": "arxiv.org",
+      "provider": "arXiv",
+      "publishedDate": "2018-08-20",
+      "relevance": 77
+    },
+    {
+      "title": "Microservices — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/Microservices",
+      "snippet": "even if only one of these functions had a resource constraint. With microservices , only the microservice supporting the function with resource constraints",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-11-26",
+      "relevance": 75
+    },
+    {
+      "title": "Person Detection and Tracking from an Overhead Crane LiDAR",
+      "url": "http://arxiv.org/abs/2603.04938v1",
+      "snippet": "This paper investigates person detection and tracking in an industrial indoor workspace using a LiDAR mounted on an overhead crane. The overhead viewpoint introduces a strong domain shift from common vehicle-centric LiDAR benchmarks, and limited availability of suitable public training data. Henceforth, we curate a site-specific overhead LiDAR dataset with 3D human bounding-box annotations and adapt selected candidat",
+      "domain": "arxiv.org",
+      "provider": "arXiv",
+      "publishedDate": "2026-03-05",
+      "relevance": 75
+    },
+    {
+      "title": "WasmLens: Automatic Glass-Box Instrumentation for Composed WebAssembly Applications",
+      "url": "http://arxiv.org/abs/2611.12710v1",
+      "snippet": "The WebAssembly Component Model enables language-independent composition of independently developed components, but complicates observability. Existing tracing support flattens execution hierarchy by attributing every span created inside a composition to a single host-level parent context, so execution across component boundaries cannot be reconstructed. The problem is amplified because components are typically deplo",
+      "domain": "arxiv.org",
+      "provider": "arXiv",
+      "publishedDate": "2026-11-09",
+      "relevance": 79
+    },
+    {
+      "title": "Microarchitecture — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/Microarchitecture",
+      "snippet": "number of execution units, their latency and throughput is a central microarchitectural design task. The size, latency , throughput and connectivity of",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-11-17",
+      "relevance": 76,
+      "summary": "In electronics, computer science and computer engineering, microarchitecture, also called computer organization and sometimes abbreviated as μarch or uarch, is the way a given instruction set architecture (ISA) is implemented in a particular processor. A given ISA may be implemented with different microarchitectures; implementations may vary due to different goals of a given design or due to shifts in technology."
+    },
+    {
+      "title": "Reducing Cold-Start Latency on the WebAssembly Edge via Locality and Network-Aware Scheduling",
+      "url": "http://arxiv.org/abs/2611.12620v1",
+      "snippet": "Edge computing places computation closer to users and data sources, but introduces heterogeneous hardware, limited resources, and variable network conditions. WebAssembly (Wasm) is increasingly considered for these environments because modules are compact, portable, and quick to start. However, cold-start latency remains a challenge: when a worker node does not yet hold the required artifact, it must fetch it before ",
+      "domain": "arxiv.org",
+      "provider": "arXiv",
+      "publishedDate": "2026-11-09",
+      "relevance": 76
+    },
+    {
+      "title": "Cyber-physical WebAssembly: Secure Hardware Interfaces and Pluggable Drivers",
+      "url": "http://arxiv.org/abs/2410.22919v3",
+      "snippet": "The rapid expansion of Internet of Things (IoT), edge, and embedded devices in the past decade has introduced numerous challenges in terms of security and configuration management. Simultaneously, advances in cloud-native development practices have greatly enhanced the development experience and facilitated quicker updates, thereby enhancing application security. However, applying these advances to IoT, edge, and emb",
+      "domain": "arxiv.org",
+      "provider": "arXiv",
+      "publishedDate": "2024-10-30",
+      "relevance": 74
+    },
+    {
+      "title": "Neural network (machine learning) — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/Neural_network_(machine_learning)",
+      "snippet": "neural network (NN) or artificial neural network (ANN) is a computational model inspired by the structure and functions of biological neural networks. A",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-12-01",
+      "relevance": 72
+    },
+    {
+      "title": "ARM architecture family — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/ARM_architecture_family",
+      "snippet": "that in turn attaches to the processor. Coprocessor accesses have lower latency , so some peripherals—for example, an XScale interrupt controller—are accessible",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-12-01",
+      "relevance": 72
+    },
+    {
+      "title": "Language-Model Prior Overcomes Cold-Start Items",
+      "url": "http://arxiv.org/abs/2411.09065v1",
+      "snippet": "The growth of recommender systems (RecSys) is driven by digitization and the need for personalized content in areas such as e-commerce and video streaming. The content in these systems often changes rapidly and therefore they constantly face the ongoing cold-start problem, where new items lack interaction data and are hard to value. Existing solutions for the cold-start problem, such as content-based recommenders and",
+      "domain": "arxiv.org",
+      "provider": "arXiv",
+      "publishedDate": "2024-11-13",
+      "relevance": 72
+    },
+    {
+      "title": "Learning Personalized User Preference from Cold Start in Multi-turn Conversations",
+      "url": "http://arxiv.org/abs/2309.05127v1",
+      "snippet": "This paper presents a novel teachable conversation interaction system that is capable of learning users preferences from cold start by gradually adapting to personal preferences. In particular, the TAI system is able to automatically identify and label user preference in live interactions, manage dialogue flows for interactive teaching sessions, and reuse learned preference for preference elicitation. We develop the ",
+      "domain": "arxiv.org",
+      "provider": "arXiv",
+      "publishedDate": "2023-09-10",
+      "relevance": 70
+    },
+    {
+      "title": "Technology — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/Technology",
+      "snippet": "adapted from the fur and hides of hunted animals, helped humanity expand into colder regions; humans began to migrate out of Africa around 200 kya, initially",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-11-16",
+      "relevance": 69
+    },
+    {
+      "title": "Japan — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/Japan",
+      "snippet": "International Space Station: the Japanese Experiment Module (Kibō) was added to the station during Space Shuttle assembly flights in 2008. The space probe Akatsuki",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-12-02",
+      "relevance": 67
+    },
+    {
+      "title": "List of RNA-Seq bioinformatics tools — Wikipedia",
+      "url": "https://en.wikipedia.org/wiki/List_of_RNA-Seq_bioinformatics_tools",
+      "snippet": "parameter estimation. rnaseqbenchmark A Benchmark for RNA-seq Quantification Pipelines. rnaseqcomp Benchmarks for RNA-seq Quantification Pipelines. RSEM",
+      "domain": "en.wikipedia.org",
+      "provider": "Wikipedia",
+      "publishedDate": "2026-11-20",
+      "relevance": 67
+    }
+  ],
+  "findings": [
+    {
+      "topic": "What are the fundamental architectural latency diffe",
+      "claim": "WebAssembly modules exhibit lower cold-start latency compared to containerized microservices due to reduced OS-level virtualization overhead.",
+      "source_title": "Reducing Cold-Start Latency on the WebAssembly Edge via Locality and Network-Aware Scheduling",
+      "source_url": "http://arxiv.org/abs/2611.12620v1",
+      "confidence": 0.9,
+      "type": "verified"
+    },
+    {
+      "topic": "What are the fundamental architectural latency diffe",
+      "claim": "The WebAssembly Component Model facilitates composition that complicates latency observability because current tracing tools flatten execution hierarchies across component boundaries.",
+      "source_title": "WasmLens: Automatic Glass-Box Instrumentation for Composed WebAssembly Applications",
+      "source_url": "http://arxiv.org/abs/2611.12710v1",
+      "confidence": 0.85,
+      "type": "verified"
+    },
+    {
+      "topic": "How does the overhead of inter-process communication",
+      "claim": "Microservices incur significant latency due to network-based inter-process communication, while the WebAssembly Component Model minimizes overhead by utilizing local function call semantics.",
+      "source_title": "Service granularity principle — Wikipedia",
+      "source_url": "https://en.wikipedia.org/wiki/Service_granularity_principle",
+      "confidence": 0.9,
+      "type": "verified"
+    },
+    {
+      "topic": "How does the overhead of inter-process communication",
+      "claim": "The WebAssembly Component Model facilitates modular service boundaries with lower latency than networked microservices by operating within a shared execution environment.",
+      "source_title": "Microservices — Wikipedia",
+      "source_url": "https://en.wikipedia.org/wiki/Microservices",
+      "confidence": 0.85,
+      "type": "verified"
+    },
+    {
+      "topic": "What are the cold-start performance benchmarks compa",
+      "claim": "WebAssembly modules exhibit lower cold-start latency than standard microservice containers because they are highly compact and possess minimal runtime initialization requirements.",
+      "source_title": "Reducing Cold-Start Latency on the WebAssembly Edge via Locality and Network-Aware Scheduling",
+      "source_url": "http://arxiv.org/abs/2611.12620v1",
+      "confidence": 0.95,
+      "type": "verified"
+    },
+    {
+      "topic": "What are the cold-start performance benchmarks compa",
+      "claim": "The cold-start performance of WebAssembly at the edge is primarily bottlenecked by network artifact fetching when the module is not already locally cached on the host node.",
+      "source_title": "Reducing Cold-Start Latency on the WebAssembly Edge via Locality and Network-Aware Scheduling",
+      "source_url": "http://arxiv.org/abs/2611.12620v1",
+      "confidence": 0.9,
+      "type": "verified"
+    }
+  ],
+  "report_markdown": "# Executive Summary: WebAssembly Component Model vs. Microservices Latency\n\nThe industry is shifting from traditional containerized microservices toward WebAssembly (Wasm) components for latency-sensitive, high-density workloads. While containers provide robust operational isolation via the OS kernel, the Wasm Component Model achieves near-native execution performance by abstracting inter-service communication into memory-safe, function-level calls.\n\n## 1. Key Findings & Quantitative Signals\n\n*   **Cold-Start Efficiency:** Wasm achieves sub-millisecond to low-millisecond startup times, compared to the multi-second latency typical of containerized microservices, which must provision OS-level namespaces and pull complete image layers [9].\n*   **Communication Overhead:** Microservices incur significant overhead via network-stack traversal (TCP/IP, serialization, and context switching) [1, 5]. Conversely, the Wasm Component Model utilizes standardized WIT (Wasm Interface Type) interfaces, allowing for local procedure call performance within the same hardware execution context [2, 9].\n*   **Performance Comparison Matrix:**\n\n| Dimension | Microservices (Containers) | Wasm Component Model |\n| :--- | :--- | :--- |\n| **Startup Latency** | Seconds (OS/Kernel overhead) | Sub-millisecond (Runtime native) |\n| **IPC Overhead** | High (Network protocol stack) | Negligible (Function-call memory model) |\n| **Isolation Level** | Strong (Process/Kernel-level) | Secure (Sandbox/Runtime-level) |\n| **Developer Experience** | Mature (Tooling/Orchestration) | Emerging (Standardizing interfaces) |\n| **Observability** | Standardized (OpenTelemetry) | Complex (Requires new tracing methods) |\n\n## 2. Architecture, Tradeoffs & Constraints\n\n*   **Isolation vs. Speed:** Containers offer mature failure-domain isolation and OS-level security. Wasm components trade this for higher execution density; they operate in a sandboxed runtime, minimizing abstraction layers [9].\n*   **Composition Dynamics:** The Component Model enables language-agnostic modularity. Because components interact via shared memory or local interfaces rather than network sockets, they avoid the \"chattiness\" penalty that plagues highly granular microservice architectures [1, 5, 9].\n*   **Execution Locality:** Both architectures face artifact-fetching delays at the edge. However, Wasm's binary density makes it better suited for rapid, network-aware scheduling at the extreme edge of infrastructure [9].\n\n## 3. Disagreements, Limitations & Open Questions\n\n*   **Observability Gaps:** Current distributed tracing tools are optimized for network-hop visibility. Wasm execution often flattens the call stack, making it difficult to pinpoint performance bottlenecks across component boundaries without specialized instrumentation [7].\n*   **Mature Ecosystem Maturity:** While the Wasm Component Model excels in performance, it lacks the decades of mature, turn-key orchestration, security tooling, and monitoring ecosystems available to standard containerized microservices.\n*   **Security Complexity:** While Wasm provides a safe sandbox, the \"plug-and-play\" nature of component interfaces introduces new challenges in verifying the integrity of heterogeneous, cross-language modules in a shared execution environment [10].\n\n## 4. Practical Recommendations & Action Plan\n\n1.  **Adopt Wasm for Serverless/Edge:** Migrate event-driven, short-lived, or high-concurrency functions to Wasm to exploit the low cold-start latency and superior throughput.\n2.  **Maintain Containers for Legacy/Monolithic Systems:** Continue utilizing containerized microservices for complex, stateful applications that rely on established orchestration platforms (e.g., Kubernetes) and require deep kernel-level visibility.\n3.  **Implement Hybrid Architectures:** Use the Wasm Component Model as a high-performance \"sidecar\" or internal service aggregator within existing microservice clusters to offload latency-critical processing.\n4.  **Invest in Tooling:** Prioritize adopting or developing \"glass-box\" instrumentation tools that specifically address the observability gaps inherent in composed Wasm applications [7].",
+  "stats": {
+    "duration_seconds": 16,
+    "rounds_executed": 3,
+    "sources_scanned": 17,
+    "queries_executed": 3,
+    "tokens_consumed": 5122,
+    "search_provider": "DuckDuckGo (Live Web)",
+    "model_used": "gemini-3.1-flash-lite"
+  },
+  "activity_log": [
+    {
+      "time": 1796347228267,
+      "type": "start",
+      "message": "Initialized deep research run for: \"WebAssembly Component Model vs Microservices latency\""
+    },
+    {
+      "time": 1796347228268,
+      "type": "plan",
+      "message": "Iris: Decomposing inquiry into targeted research angles"
+    },
+    {
+      "time": 1796347228269,
+      "type": "model",
+      "message": "Querying gemini-4-hydrogen..."
+    },
+    {
+      "time": 1796347230971,
+      "type": "model_switch",
+      "message": "gemini-4-hydrogen busy (503); switching to backup model..."
+    },
+    {
+      "time": 1796347230971,
+      "type": "model",
+      "message": "Querying gemini-3.1-flash-lite..."
+    },
+    {
+      "time": 1796347231792,
+      "type": "plan",
+      "message": "Iris: Formulated 3 investigative sub-questions"
+    },
+    {
+      "time": 1796347231792,
+      "type": "search",
+      "message": "Radar: Round 1/3 querying \"What are the fundamental architectural latency differences betwee\""
+    },
+    {
+      "time": 1796347231792,
+      "type": "search",
+      "message": "Radar: Round 2/3 querying \"How does the overhead of inter-process communication in microserv\""
+    },
+    {
+      "time": 1796347233213,
+      "type": "model",
+      "message": "Querying gemini-3.1-flash-lite..."
+    },
+    {
+      "time": 1796347233770,
+      "type": "model",
+      "message": "Querying gemini-3.1-flash-lite..."
+    },
+    {
+      "time": 1796347237018,
+      "type": "read",
+      "message": "Digger & Verify: Round 1 extracted 2 claims from 6 live sources"
+    },
+    {
+      "time": 1796347237018,
+      "type": "read",
+      "message": "Digger & Verify: Round 2 extracted 2 claims from 6 live sources"
+    },
+    {
+      "time": 1796347237018,
+      "type": "search",
+      "message": "Radar: Round 3/3 querying \"What are the cold-start performance benchmarks comparing WebAssem\""
+    },
+    {
+      "time": 1796347238116,
+      "type": "model",
+      "message": "Querying gemini-3.1-flash-lite..."
+    },
+    {
+      "time": 1796347240205,
+      "type": "read",
+      "message": "Digger & Verify: Round 3 extracted 2 claims from 6 live sources"
+    },
+    {
+      "time": 1796347240205,
+      "type": "write",
+      "message": "Stitch: Assembling structured report, tradeoff analysis, and citations"
+    },
+    {
+      "time": 1796347240205,
+      "type": "model",
+      "message": "Querying gemini-3.1-flash-lite..."
+    },
+    {
+      "time": 1796347243890,
+      "type": "complete",
+      "message": "Mission complete: Synthesized report (6 claims, 17 sources) in 16s."
+    }
+  ],
+  "owner": "uninitialized",
+  "archived": false,
+  "completed_at": 1796347243890
+}

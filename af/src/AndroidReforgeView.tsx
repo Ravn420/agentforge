@@ -159,6 +159,11 @@ export const AndroidReforgeView: React.FC<AndroidReforgeViewProps> = ({
   const [adbLogs, setAdbLogs] = useState<string[]>(["Native ADB bridge idle. Run a command."]);
   const [adbDevices, setAdbDevices] = useState<ConnectedAdbDevice[]>([]);
 
+  // App APK Build States
+  const [isBuildingApp, setIsBuildingApp] = useState(false);
+  const [builtAppUrl, setBuiltAppUrl] = useState<string | null>(null);
+  const [builtAppSize, setBuiltAppSize] = useState<string | null>(null);
+
   // Frida Console States
   const [fridaConsoleLogs, setFridaConsoleLogs] = useState<string[]>(["Frida is idle. No process is attached."]);
   const [securityScore, setSecurityScore] = useState<number | null>(null);
@@ -584,6 +589,25 @@ export const AndroidReforgeView: React.FC<AndroidReforgeViewProps> = ({
     }
   };
 
+  const handleBuildApp = async () => {
+    setIsBuildingApp(true);
+    notify("📦 Packaging buildable Android Studio / Gradle APK project (.zip)...");
+    try {
+      const res = await api.exportAndroidProject(typeof window !== "undefined" ? window.location.origin : "");
+      if (res && res.success) {
+        setBuiltAppUrl(res.downloadUrl || null);
+        setBuiltAppSize(res.formattedSize || null);
+        notify("Android APK project (.zip) ready to download!");
+      } else {
+        notify(res?.error || "Failed to export Android project.");
+      }
+    } catch (err: any) {
+      notify(err?.message || "Failed to export Android project.");
+    } finally {
+      setIsBuildingApp(false);
+    }
+  };
+
   // Generate Report
   const handleGenerateReport = async () => {
     setIsGeneratingReport(true);
@@ -690,6 +714,29 @@ export const AndroidReforgeView: React.FC<AndroidReforgeViewProps> = ({
             <span>📄</span>
             <span>{isGeneratingReport ? "Compiling..." : "Audit Report"}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleBuildApp}
+            disabled={isBuildingApp}
+            className="px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
+            title="Export ready-to-compile Android Studio / GitHub Actions APK project"
+          >
+            <span>📱</span>
+            <span>{isBuildingApp ? "Exporting..." : "Export Android Project"}</span>
+          </button>
+
+          {builtAppUrl && (
+            <a
+              href={builtAppUrl}
+              download
+              className="px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors flex items-center gap-1.5 shadow-sm"
+              title="Download Android APK Project (.zip)"
+            >
+              <span>📥</span>
+              <span>Download ({builtAppSize || "ZIP"})</span>
+            </a>
+          )}
 
           <button
             type="button"

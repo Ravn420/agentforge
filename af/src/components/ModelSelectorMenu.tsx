@@ -16,11 +16,12 @@ export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
   onClose,
   isInline = false,
 }) => {
-  const [filterCat, setFilterCat] = useState<"all" | "free" | "venice" | "copilot" | "hosted">("all");
+  const [filterCat, setFilterCat] = useState<"all" | "free" | "agentrouter" | "venice" | "copilot" | "hosted">("all");
   const [search, setSearch] = useState("");
 
   const filtered = models.filter((m) => {
     if (filterCat === "free" && m.badge !== "Free") return false;
+    if (filterCat === "agentrouter" && m.badge !== "AgentRouter") return false;
     if (filterCat === "venice" && m.badge !== "Venice") return false;
     if (filterCat === "copilot" && m.badge !== "Copilot") return false;
     if (filterCat === "hosted" && m.badge !== "Hosted") return false;
@@ -39,6 +40,7 @@ export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
   const tabs: Array<{ id: typeof filterCat; label: string; count: number }> = [
     { id: "all", label: "All", count: models.length },
     { id: "free", label: "Free", count: models.filter((m) => m.badge === "Free").length },
+    { id: "agentrouter", label: "AgentRouter", count: models.filter((m) => m.badge === "AgentRouter").length },
     { id: "venice", label: "Venice", count: models.filter((m) => m.badge === "Venice").length },
     { id: "copilot", label: "Copilot", count: models.filter((m) => m.badge === "Copilot").length },
     { id: "hosted", label: "Hosted", count: models.filter((m) => m.badge === "Hosted").length },

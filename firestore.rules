@@ -48,6 +48,55 @@ service cloud.firestore {
              data.ownerId == request.auth.uid;
     }
 
+    function isValidVariablesMap(vars) {
+      return vars is map &&
+             vars.keys().size() >= 1 &&
+             vars.keys().size() <= 30 &&
+             (!('bg' in vars) || (vars.bg is string && vars.bg.size() >= 1 && vars.bg.size() <= 64)) &&
+             (!('surface' in vars) || (vars.surface is string && vars.surface.size() >= 1 && vars.surface.size() <= 64)) &&
+             (!('primary' in vars) || (vars.primary is string && vars.primary.size() >= 1 && vars.primary.size() <= 64));
+    }
+
+    function isValidDesignPageItem(page) {
+      return page is map &&
+             page.keys().hasAll(['id', 'name', 'viewport', 'root']) &&
+             isValidId(page.id) &&
+             page.name is string && page.name.size() >= 1 && page.name.size() <= 200 &&
+             page.viewport in ['desktop', 'tablet', 'mobile'] &&
+             page.root is map;
+    }
+
+    function isValidDesignComponentItem(comp) {
+      return comp is map &&
+             comp.keys().hasAll(['id', 'name', 'type']) &&
+             comp.id is string && comp.id.size() >= 1 && comp.id.size() <= 128 &&
+             comp.name is string && comp.name.size() >= 1 && comp.name.size() <= 200 &&
+             comp.type is string && comp.type.size() >= 1 && comp.type.size() <= 32;
+    }
+
+    function isValidDesign(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'updatedAt', 'kit', 'activePageId', 'variables', 'pages']) &&
+             data.keys().hasOnly([
+               'id', 'ownerId', 'name', 'updatedAt', 'kit', 'activePageId', 'variables', 'pages',
+               'components', 'projectId', 'projectName', 'projectScanSummary', 'implementedPath'
+             ]) &&
+             isValidId(data.id) &&
+             isValidId(data.ownerId) &&
+             data.ownerId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+             data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64 &&
+             data.kit is string && data.kit.size() >= 1 && data.kit.size() <= 64 &&
+             isValidId(data.activePageId) &&
+             isValidVariablesMap(data.variables) &&
+             data.pages is list && data.pages.size() >= 1 && data.pages.size() <= 20 &&
+             isValidDesignPageItem(data.pages[0]) &&
+             (!('components' in data) || (data.components is list && data.components.size() <= 50 && (data.components.size() == 0 || isValidDesignComponentItem(data.components[0])))) &&
+             (!('projectId' in data) || (data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128)) &&
+             (!('projectName' in data) || (data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 200)) &&
+             (!('projectScanSummary' in data) || (data.projectScanSummary is string && data.projectScanSummary.size() <= 1000)) &&
+             (!('implementedPath' in data) || (data.implementedPath is string && data.implementedPath.size() <= 300));
+    }
+
     // --- Collections ---
     match /projects/{projectId} {
       allow get: if isSignedIn() && isValidId(projectId) && isOwner(existing());
@@ -93,6 +142,25 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'progress'])
                         );
       }
+    }
+
+    match /designs/{designId} {
+      allow get: if isSignedIn() && isValidId(designId) && isOwner(existing());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && isEmailVerified() && isValidId(designId) && isOwner(existing());
+
+      allow create: if isSignedIn() && isEmailVerified() && isValidId(designId) &&
+                      isValidDesign(incoming()) &&
+                      incoming().id == designId;
+
+      allow update: if isSignedIn() && isEmailVerified() && isValidId(designId) &&
+                      isValidDesign(incoming()) && isOwner(existing()) &&
+                      incoming().ownerId == existing().ownerId &&
+                      incoming().id == existing().id &&
+                      incoming().diff(existing()).affectedKeys().hasOnly([
+                        'name', 'updatedAt', 'kit', 'activePageId', 'variables', 'pages',
+                        'components', 'projectId', 'projectName', 'projectScanSummary', 'implementedPath'
+                      ]);
     }
   }
 }

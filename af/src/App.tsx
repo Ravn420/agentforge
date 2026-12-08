@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense, laz
 import { registerSW } from "virtual:pwa-register";
 import api, {
   type ChatMessage,
+  type ChatSession,
   type BrainstormMessage,
   type BrainstormEngineResult,
   type TaskItem,
@@ -31,16 +32,21 @@ import {
   type VenicePoolState,
 } from "./data/catalog";
 import { ICONS } from "./components/Icons";
-import type { SidebarNavItem } from "./components/SidebarDrawer";
+import { SidebarDrawer, type SidebarNavItem } from "./components/SidebarDrawer";
 import type { AuditReportData } from "./components/Modals";
 import { HomeView } from "./views/HomeAndChatViews";
 import { copyText } from "./utils/clipboard";
 import { sleep, formatTextWithAttachments } from "./utils/attachments";
+import {
+  clearAgentRouterBrowserCache,
+  getStoredAgentRouterCaps,
+  getStoredAgentRouterLiveModels,
+  sanitizeAgentRouterApiKey,
+} from "./utils/agentRouterClient";
 
 const GatewaysView = lazy(() => import("./GatewaysView").then((m) => ({ default: m.GatewaysView })));
 const DeepResearchView = lazy(() => import("./DeepResearchView").then((m) => ({ default: m.DeepResearchView })));
 const AndroidReforgeView = lazy(() => import("./AndroidReforgeView").then((m) => ({ default: m.AndroidReforgeView })));
-const SidebarDrawer = lazy(() => import("./components/SidebarDrawer").then((m) => ({ default: m.SidebarDrawer })));
 const ConnectorAuthModal = lazy(() => import("./components/Modals").then((m) => ({ default: m.ConnectorAuthModal })));
 const SelfImprovementModal = lazy(() => import("./components/Modals").then((m) => ({ default: m.SelfImprovementModal })));
 const SystemAuditModal = lazy(() => import("./components/Modals").then((m) => ({ default: m.SystemAuditModal })));
@@ -55,8 +61,12 @@ const ClawView = lazy(() => import("./views/WorkspaceViews").then((m) => ({ defa
 const HistoryView = lazy(() => import("./views/WorkspaceViews").then((m) => ({ default: m.HistoryView })));
 const SettingsView = lazy(() => import("./views/SettingsView").then((m) => ({ default: m.SettingsView })));
 const LlmVaultDrawer = lazy(() => import("./views/LlmVaultDrawer").then((m) => ({ default: m.LlmVaultDrawer })));
+const TerminalView = lazy(() => import("./views/TerminalView").then((m) => ({ default: m.TerminalView })));
 const DesignStudioView = lazy(() =>
   import("./views/DesignStudioView").then((m) => ({ default: m.DesignStudioView }))
+);
+const AppPreviewCanvas = lazy(() =>
+  import("./components/preview/AppPreviewCanvas").then((m) => ({ default: m.AppPreviewCanvas }))
 );
 import type { DesignStudioLaunchConfig } from "./views/DesignStudioView";
 
@@ -91,6 +101,12 @@ function AppInner() {
     []
   );
 
+  const [chatTab, setChatTab] = useState<"chat" | "preview">("chat");
+  const openCanvasPreview = useCallback(() => {
+    setChatTab("preview");
+    setView("chat");
+  }, []);
+
   const [projectTab, setProjectTab] = useState("Chat");
   const [projectSectionTab, setProjectSectionTab] = useState("Slides");
   const [activeProject, setActiveProject] = useState<ProjectSummary | null>(null);
@@ -100,7 +116,6 @@ function AppInner() {
   const [showModelMenu, setShowModelMenu] = useState(false);
   const [showChatModelMenu, setShowChatModelMenu] = useState(false);
   const [researchModel, setResearchModel] = useState(MODELS[0].id);
-  const currentModelObj = useMemo(() => MODELS.find((m) => m.id === selectedModel) || MODELS[0], [selectedModel]);
   const [liveAction, setLiveAction] = useState("");
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showMediaStudio, setShowMediaStudio] = useState(false);
@@ -152,15 +167,19 @@ function AppInner() {
     authBusy,
     projectsList,
     projectTasks,
+    cloudDesigns,
     handleSignIn,
     handleSignOut,
     addProject,
     deleteProject,
     addProjectTask,
+    deleteProjectTask,
     updateProjectTaskProgress,
+    saveDesignToCloud,
+    deleteDesignFromCloud,
   } = useFirestoreWorkspace(activeProject, setActiveProject, notify);
 
-  // Chat state
+  // Chat / Task sessions state
   const [activeChatId, setActiveChatId] = useState<string | null>(() => {
     try {
       return localStorage.getItem("af_activeChatId") || null;
@@ -168,32 +187,71 @@ function AppInner() {
       return null;
     }
   });
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => {
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>(() => {
     try {
-      const saved = localStorage.getItem("af_chatMessages");
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
+      const savedSessions = localStorage.getItem("af_chatSessions");
+      if (savedSessions) {
+        const parsed = JSON.parse(savedSessions);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      const legacySaved = localStorage.getItem("af_chatMessages");
+      if (legacySaved) {
+        const legacyMsgs = JSON.parse(legacySaved);
+        if (Array.isArray(legacyMsgs) && legacyMsgs.length > 0) {
+          const id = localStorage.getItem("af_activeChatId") || `chat-${Date.now()}`;
+          const firstUser =
+            legacyMsgs.find((m: any) => m?.role === "user")?.content || "Previous Task";
+          const nowIso = new Date().toISOString();
+          return [
+            {
+              id,
+              title: String(firstUser).trim().slice(0, 60) || "Previous Task",
+              messages: legacyMsgs,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+          ];
+        }
+      }
+    } catch {}
+    return [];
   });
+  const chatSessionsRef = useRef<ChatSession[]>(chatSessions);
+  chatSessionsRef.current = chatSessions;
+  const activeChatIdRef = useRef<string | null>(activeChatId);
+  activeChatIdRef.current = activeChatId;
+
+  const chatMessages = useMemo<ChatMessage[]>(() => {
+    if (!activeChatId) return [];
+    return chatSessions.find((s) => s.id === activeChatId)?.messages || [];
+  }, [chatSessions, activeChatId]);
+
   const [chatDraft, setChatDraft] = useState("");
-  const [agentTyping, setAgentTyping] = useState(false);
+  const [typingByChatId, setTypingByChatId] = useState<Record<string, string>>({});
+  const agentTyping = Boolean(activeChatId && typingByChatId[activeChatId] !== undefined);
+  const activeChatLiveAction = (activeChatId && typingByChatId[activeChatId]) || liveAction;
 
   useEffect(() => {
-    if (activeChatId) {
-      try {
+    try {
+      if (activeChatId) {
         localStorage.setItem("af_activeChatId", activeChatId);
-      } catch {}
-    }
+      } else {
+        localStorage.removeItem("af_activeChatId");
+      }
+    } catch {}
   }, [activeChatId]);
 
   useEffect(() => {
-    if (chatMessages.length > 0) {
-      try {
-        localStorage.setItem("af_chatMessages", JSON.stringify(chatMessages));
-      } catch {}
-    }
-  }, [chatMessages]);
+    try {
+      localStorage.setItem("af_chatSessions", JSON.stringify(chatSessions));
+      if (activeChatId) {
+        const active = chatSessions.find((s) => s.id === activeChatId);
+        if (active) {
+          localStorage.setItem("af_chatMessages", JSON.stringify(active.messages));
+        }
+      }
+    } catch {}
+  }, [chatSessions, activeChatId]);
 
   // Scheduled Tasks & Claw
   const [tasks, setTasks] = useState<TaskItem[]>([]);
@@ -237,7 +295,12 @@ function AppInner() {
   const [llmKeys, setLlmKeys] = useState<Record<string, string>>(() => {
     try {
       const saved = localStorage.getItem("af_llm_apikeys");
-      return saved ? JSON.parse(saved) : {};
+      const parsed = saved ? JSON.parse(saved) : {};
+      if (!parsed.agentrouter_base_url) {
+        const storedRelay = (localStorage.getItem("af_agentrouter_base_url") || "").trim();
+        if (storedRelay) parsed.agentrouter_base_url = storedRelay;
+      }
+      return parsed;
     } catch {
       return {};
     }
@@ -245,10 +308,59 @@ function AppInner() {
   const [llmTestStatus, setLlmTestStatus] = useState<
     Record<
       string,
-      { testing?: boolean; success?: boolean; modelCount?: number; sampleModels?: string[]; message?: string }
+      {
+        testing?: boolean;
+        success?: boolean;
+        modelCount?: number;
+        sampleModels?: string[];
+        liveModels?: string[];
+        message?: string;
+        wafChallengeUrl?: string;
+        requiresCliProxy?: boolean;
+      }
     >
   >({});
   const [showLlmKey, setShowLlmKey] = useState<Record<string, boolean>>({});
+  const catalogModels = useMemo(() => {
+    const base = [...MODELS];
+    const seen = new Set(base.map((m) => m.id));
+    const liveIds = new Set<string>(
+      [
+        ...(llmTestStatus.agentrouter?.liveModels || []),
+        ...(getStoredAgentRouterCaps()?.liveModels || []),
+      ].map((id) => (id.startsWith("agentrouter:") ? id : `agentrouter:${id}`))
+    );
+    const extras = [
+      ...(llmTestStatus.agentrouter?.sampleModels || []),
+      ...getStoredAgentRouterLiveModels(),
+    ];
+    for (const rawId of extras) {
+      const id = String(rawId || "").trim();
+      if (!id) continue;
+      const prefixed = id.startsWith("agentrouter:") ? id : `agentrouter:${id}`;
+      if (seen.has(prefixed)) continue;
+      seen.add(prefixed);
+      const shortName = prefixed.replace(/^agentrouter:/, "");
+      base.push({
+        id: prefixed,
+        name: `AgentRouter ${shortName}`,
+        provider: "AgentRouter",
+        access: liveIds.has(prefixed)
+          ? "Live Verified · AgentRouter"
+          : shortName.toLowerCase().includes("claude")
+            ? "Anthropic Protocol"
+            : "OpenAI Protocol",
+        badge: "AgentRouter",
+      });
+    }
+    return base.map((m) =>
+      liveIds.has(m.id) ? { ...m, access: "Live Verified · AgentRouter" } : m
+    );
+  }, [llmTestStatus.agentrouter]);
+  const currentModelObj = useMemo(
+    () => catalogModels.find((m) => m.id === selectedModel) || catalogModels[0],
+    [catalogModels, selectedModel]
+  );
 
   const [copilotAuth, setCopilotAuth] = useState<CopilotAuthState>(() => {
     try {
@@ -698,43 +810,83 @@ function AppInner() {
     api.getLlmProviders().then((list) => {
       if (list && list.length > 0) setLlmProviders(list);
     });
+    const savedAgentRouterKey = (llmKeys.agentrouter || "").trim();
+    const savedAgentRouterBase =
+      (llmKeys.agentrouter_base_url || localStorage.getItem("af_agentrouter_base_url") || "").trim() ||
+      undefined;
+    if (savedAgentRouterKey) {
+      api.syncLlmProviderKey("agentrouter", savedAgentRouterKey, savedAgentRouterBase);
+    }
   }, []);
 
+  const handleClearLlmKey = (providerId: string) => {
+    api.clearLlmProviderKey(providerId);
+    setLlmTestStatus((s) => {
+      const next = { ...s };
+      delete next[providerId];
+      return next;
+    });
+    if (providerId === "agentrouter") {
+      clearAgentRouterBrowserCache();
+      window.dispatchEvent(new Event("af:agentrouter-updated"));
+    }
+  };
+
   const handleTestLlmProvider = async (providerId: string) => {
-    const apiKey = (llmKeys[providerId] || "").trim();
+    const rawKey = (llmKeys[providerId] || "").trim();
+    const apiKey = providerId === "agentrouter" ? sanitizeAgentRouterApiKey(rawKey) : rawKey;
     if (!apiKey) {
       notify("Enter an API key first");
       return;
     }
+    const customBaseUrl = providerId === "agentrouter" ? (llmKeys.agentrouter_base_url || "").trim() : undefined;
     setLlmTestStatus((s) => ({ ...s, [providerId]: { testing: true } }));
     try {
-      const result = await api.testLlmProvider(providerId, apiKey);
+      const result = await api.testLlmProvider(providerId, apiKey, customBaseUrl);
+      const safeMessage =
+        result?.message ||
+        result?.error ||
+        (result?.success ? `${result.name || providerId} verified` : "Could not verify provider connection.");
       setLlmTestStatus((s) => ({
         ...s,
         [providerId]: {
           testing: false,
-          success: result.success,
-          modelCount: result.modelCount,
-          sampleModels: result.sampleModels,
-          message: result.message,
+          success: Boolean(result?.success),
+          modelCount: result?.modelCount,
+          sampleModels: result?.sampleModels,
+          liveModels: result?.liveModels,
+          message: safeMessage,
+          wafChallengeUrl: result?.wafChallengeUrl,
+          requiresCliProxy: result?.requiresCliProxy,
         },
       }));
-      if (result.success) {
-        notify(`${result.name}: ${result.modelCount} models verified`);
+      if (result?.success) {
+        notify(`${result.name || providerId}: ${result.modelCount || 0} models verified`);
         const nextKeys = { ...llmKeys, [providerId]: apiKey };
         setLlmKeys(nextKeys);
         try {
           localStorage.setItem("af_llm_apikeys", JSON.stringify(nextKeys));
         } catch {}
+        if (providerId === "agentrouter") {
+          const resolvedBase = (result.customBaseUrl || customBaseUrl || "").trim();
+          try {
+            if (resolvedBase && resolvedBase !== "https://agentrouter.org") {
+              localStorage.setItem("af_agentrouter_base_url", resolvedBase);
+            } else {
+              localStorage.removeItem("af_agentrouter_base_url");
+            }
+          } catch {}
+          window.dispatchEvent(new Event("af:agentrouter-updated"));
+        }
       } else {
-        notify(`Connection failed: ${result.message}`);
+        notify(`Connection failed: ${safeMessage}`);
       }
     } catch (err: any) {
       setLlmTestStatus((s) => ({
         ...s,
-        [providerId]: { testing: false, success: false, message: err.message || "Failed to connect" },
+        [providerId]: { testing: false, success: false, message: err?.message || "Failed to connect" },
       }));
-      notify("Failed to test connection");
+      notify(`Connection failed: ${err?.message || "Failed to test connection"}`);
     }
   };
 
@@ -996,7 +1148,7 @@ function AppInner() {
 
         const agent = roster[i];
         const modelId = getAgentModel(agent.id);
-        const modelObj = MODELS.find((m) => m.id === modelId);
+        const modelObj = catalogModels.find((m) => m.id === modelId);
 
         setCrewStatuses((st) => st.map((s, idx) => (idx === i ? "working" : idx < i ? "done" : "queued")));
         setCrewAgentSteps((st) => ({
@@ -1053,7 +1205,7 @@ Provide your concrete deliverable: specific architectural decisions, production 
           agentRole: agent.role,
           emoji: agent.emoji,
           modelId: result.modelUsed,
-          modelName: MODELS.find((m) => m.id === result.modelUsed)?.name || result.modelUsed,
+          modelName: catalogModels.find((m) => m.id === result.modelUsed)?.name || result.modelUsed,
           output: result.text,
         };
 
@@ -1473,47 +1625,129 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
     }
   };
 
+  const upsertChatSessionMessages = (
+    sessionId: string,
+    messages: ChatMessage[],
+    fallbackTitle?: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const titleSource =
+      messages.find((m) => m.role === "user")?.content || fallbackTitle || "New Task";
+    const cleanTitle = String(titleSource).trim().slice(0, 60) || "New Task";
+
+    setChatSessions((prev) => {
+      const idx = prev.findIndex((s) => s.id === sessionId);
+      let nextSessions: ChatSession[];
+      if (idx === -1) {
+        nextSessions = [
+          {
+            id: sessionId,
+            title: cleanTitle,
+            messages,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          ...prev,
+        ];
+      } else {
+        const existing = prev[idx];
+        const updated: ChatSession = {
+          ...existing,
+          title: existing.messages.length === 0 ? cleanTitle : existing.title,
+          messages,
+          updatedAt: nowIso,
+        };
+        nextSessions = [updated, ...prev.slice(0, idx), ...prev.slice(idx + 1)];
+      }
+      chatSessionsRef.current = nextSessions;
+      return nextSessions;
+    });
+  };
+
   const openChat = (id: string) => {
-    setActiveChatId(id);
+    const targetId = id || `chat-${Date.now()}`;
+    if (!chatSessionsRef.current.some((s) => s.id === targetId)) {
+      upsertChatSessionMessages(targetId, [], targetId === activeProject?.id ? activeProject.name : "New Task");
+    }
+    setActiveChatId(targetId);
+    activeChatIdRef.current = targetId;
     setChatDraft("");
     setView("chat");
   };
 
-  const sendChatMessage = async (textOverride?: string) => {
+  const deleteChatSession = (id: string) => {
+    setChatSessions((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      chatSessionsRef.current = next;
+      return next;
+    });
+    if (activeChatIdRef.current === id) {
+      setActiveChatId(null);
+      activeChatIdRef.current = null;
+    }
+    notify("Task removed from history");
+  };
+
+  const sendChatMessage = async (textOverride?: string, options?: { startNew?: boolean }) => {
     let rawText = (textOverride !== undefined ? textOverride : chatDraft).trim();
     if (chatAttachedFiles.length > 0) {
       rawText = formatTextWithAttachments(rawText || "Process attached files.", chatAttachedFiles);
       setChatAttachedFiles([]);
     }
-    if (!rawText || agentTyping) return;
+    if (!rawText) return;
+
+    const isNewTask = Boolean(options?.startNew);
+    const targetId = isNewTask
+      ? `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      : activeChatIdRef.current || `chat-${Date.now()}`;
+
+    if (!isNewTask && typingByChatId[targetId] !== undefined) return;
+
     setChatDraft("");
     setPrompt("");
-
-    if (!activeChatId) setActiveChatId(`chat-${Date.now()}`);
+    setActiveChatId(targetId);
+    activeChatIdRef.current = targetId;
     setView("chat");
 
-    const next = [...chatMessages, { role: "user", content: rawText }];
-    setChatMessages(next);
-    setAgentTyping(true);
+    const baseMessages = isNewTask
+      ? []
+      : chatSessionsRef.current.find((s) => s.id === targetId)?.messages || [];
+    const next = [...baseMessages, { role: "user", content: rawText }];
+    upsertChatSessionMessages(targetId, next, rawText);
+    setTypingByChatId((prev) => ({ ...prev, [targetId]: "Thinking…" }));
 
     try {
-      setLiveAction("Thinking…");
       const replyText = await api.reply(next, selectedModel);
-      setLiveAction("");
+      setTypingByChatId((prev) => ({ ...prev, [targetId]: "" }));
       const safeText = replyText.trim();
       const step = Math.max(1, Math.floor(safeText.length / 25));
       for (let i = 0; i < safeText.length; i += step) {
-        setChatMessages([...next, { role: "agent", content: safeText.slice(0, i + step) }]);
+        upsertChatSessionMessages(
+          targetId,
+          [...next, { role: "agent", content: safeText.slice(0, i + step) }],
+          rawText
+        );
         await sleep(14);
       }
-      setChatMessages([...next, { role: "agent", content: safeText }]);
+      upsertChatSessionMessages(
+        targetId,
+        [...next, { role: "agent", content: safeText }],
+        rawText
+      );
     } catch (err: any) {
       const errorMsg = err?.message || "Failed to get a reply from the model.";
       notify(errorMsg);
-      setChatMessages([...next, { role: "agent", content: `Error: ${errorMsg}` }]);
+      upsertChatSessionMessages(
+        targetId,
+        [...next, { role: "agent", content: `Error: ${errorMsg}` }],
+        rawText
+      );
     } finally {
-      setLiveAction("");
-      setAgentTyping(false);
+      setTypingByChatId((prev) => {
+        const copy = { ...prev };
+        delete copy[targetId];
+        return copy;
+      });
     }
   };
 
@@ -1608,6 +1842,10 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
       notify(arg ? `Research view opened for "${arg}"` : "Research view opened");
       return finish();
     }
+    if (cmd === "/terminal" || cmd === "/shell") {
+      openView("terminal");
+      return finish();
+    }
     if (cmd === "/crew" || cmd === "/mission") {
       openView("crew");
       if (arg) setCrewGoal(arg);
@@ -1675,36 +1913,38 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
       if (!runSlash(text)) notify("Unknown command: " + text.split(" ")[0]);
       return;
     }
-    sendChatMessage(text);
+    sendChatMessage(text, { startNew: true });
   };
 
   const handleSelectModel = (modelId: string) => {
     setSelectedModel(modelId);
     setResearchModel(modelId);
-    const mObj = MODELS.find((m) => m.id === modelId);
+    const mObj = catalogModels.find((m) => m.id === modelId);
     notify(`Model set to ${mObj?.name || modelId}`);
   };
 
   const sidebarItems = useMemo<SidebarNavItem[]>(
     () => [
-      { icon: ICONS.build, label: "Design Studio", badge: "New", action: () => { openView("design"); } },
-      { icon: "🔍", label: "Project Audit", action: () => { setShowAuditModal(true); setSidebarOpen(false); } },
-      { icon: ICONS.telescope, label: "Deep Research", action: () => openView("research") },
-      { icon: ICONS.swarm, label: "Crew Missions", action: () => openView("crew") },
-      { icon: ICONS.chatBubble, label: "Brainstorm", action: () => openView("brainstorm") },
-      { icon: "📱", label: "Android Reforge", badge: "N", action: () => openView("android-reforge") },
-      { icon: ICONS.gateway, label: "Gateways", badge: copilotGateway.enabled ? "Active" : undefined, action: () => openView("gateways") },
-      { icon: ICONS.plug, label: "Connectors", action: () => openView("connectors") },
-      { icon: ICONS.checkCircle, label: "Scheduled tasks", action: () => openView("tasks") },
-      { icon: ICONS.claw, label: "AgentForge Claw", action: () => openView("claw") },
-      { icon: ICONS.search, label: "Chat history", action: () => openView("history") },
-      { icon: ICONS.gear, label: "Settings", action: () => openView("settings") },
+      { group: "Studios", icon: ICONS.build, label: "Design Studio", badge: "New", action: () => openView("design") },
+      { group: "Studios", icon: ICONS.telescope, label: "Deep Research", action: () => openView("research") },
+      { group: "Studios", icon: ICONS.chatBubble, label: "Brainstorm", action: () => openView("brainstorm") },
+      { group: "Studios", icon: ICONS.swarm, label: "Crew Missions", action: () => openView("crew") },
+
+      { group: "Developer", icon: ICONS.terminal, label: "Terminal", action: () => openView("terminal") },
+      { group: "Developer", icon: ICONS.smartphone, label: "Android Reforge", action: () => openView("android-reforge") },
+      { group: "Developer", icon: ICONS.claw, label: "AgentForge Claw", action: () => openView("claw") },
+
+      { group: "Workspace", icon: ICONS.checkCircle, label: "Scheduled tasks", action: () => openView("tasks") },
+      { group: "Workspace", icon: ICONS.plug, label: "Connectors", action: () => openView("connectors") },
+      { group: "Workspace", icon: ICONS.gateway, label: "Gateways", badge: copilotGateway.enabled ? "Active" : undefined, action: () => openView("gateways") },
+      { group: "Workspace", icon: ICONS.search, label: "Chat history", action: () => openView("history") },
+      { group: "Workspace", icon: ICONS.gear, label: "Settings", action: () => openView("settings") },
     ],
     [copilotGateway.enabled]
   );
 
   const connectedCount = useMemo(() => Object.values(connectorState).filter(Boolean).length, [connectorState]);
-  const isWideStudio = view === "design";
+  const isWideStudio = view === "design" || (view === "chat" && chatTab === "preview");
 
   return (
     <div
@@ -1722,10 +1962,29 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
         } bg-white sm:shadow-2xl overflow-hidden flex flex-col relative sm:border sm:border-gray-200 transition-[max-width] duration-200`}
       >
         <Suspense fallback={<ViewLoader />}>
+          {view === "terminal" && (
+            <TerminalView
+              onBack={() => setView("home")}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              notify={notify}
+            />
+          )}
+
           {view === "design" && (
             <DesignStudioView
               onBack={() => setView("home")}
+              onOpenCanvasPreview={openCanvasPreview}
               selectedModel={selectedModel || "gemini-4-hydrogen"}
+              onSelectModel={handleSelectModel}
+              projectsList={projectsList}
+              projectTasks={projectTasks}
+              activeProject={activeProject}
+              setActiveProject={setActiveProject}
+              addProject={addProject}
+              cloudDesigns={cloudDesigns}
+              cloudSignedIn={Boolean(user)}
+              onSaveDesignToCloud={saveDesignToCloud}
+              onDeleteDesignFromCloud={deleteDesignFromCloud}
               launchConfig={designLaunchConfig}
               notify={notify}
             />
@@ -1745,6 +2004,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               projectTasks={projectTasks}
               updateProjectTaskProgress={updateProjectTaskProgress}
               addProjectTask={addProjectTask}
+              deleteProjectTask={deleteProjectTask}
               showAddTaskModal={showAddTaskModal}
               setShowAddTaskModal={setShowAddTaskModal}
               newTaskTitle={newTaskTitle}
@@ -1765,6 +2025,8 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
           {view === "research" && (
             <DeepResearchView
               initialQuery={researchQuery}
+              selectedModel={researchModel}
+              onSelectModel={setResearchModel}
               onBack={() => setView("home")}
               onSendToBrainstorm={(topic) => {
                 setBsTopic(topic);
@@ -1837,7 +2099,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               setContinuousRunning={setContinuousRunning}
               continuousTicking={continuousTicking}
               setContinuousTicking={setContinuousTicking}
-              models={MODELS}
+              models={catalogModels}
               openView={openView}
               setCrewGoal={setCrewGoal}
               kickoffCrew={kickoffCrew}
@@ -1890,7 +2152,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               setSelfImprove={setSelfImprove}
               appVersion={appVersion}
               patches={patches}
-              models={MODELS}
+              models={catalogModels}
               onUploadProgress={(filename, percent) =>
                 setUploadProgress((prev) => ({ ...prev, [filename]: percent }))
               }
@@ -1964,9 +2226,14 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
             <HistoryView
               onBack={() => setView("home")}
               onOpenSidebar={() => setSidebarOpen(true)}
-              chatMessages={chatMessages}
+              chatSessions={chatSessions}
               activeChatId={activeChatId}
               openChat={openChat}
+              deleteChatSession={deleteChatSession}
+              onNewTask={() => {
+                setPrompt("");
+                setView("home");
+              }}
             />
           )}
 
@@ -1974,8 +2241,12 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
             <ChatView
               onBack={() => setView("home")}
               onOpenSidebar={() => setSidebarOpen(true)}
+              onNewTask={() => {
+                setPrompt("");
+                setView("home");
+              }}
               chatMessages={chatMessages}
-              liveAction={liveAction}
+              liveAction={activeChatLiveAction}
               agentTyping={agentTyping}
               speakText={speakText}
               chatAttachedFiles={chatAttachedFiles}
@@ -1983,7 +2254,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               onUploadProgress={(filename, percent) =>
                 setUploadProgress((prev) => ({ ...prev, [filename]: percent }))
               }
-              models={MODELS}
+              models={catalogModels}
               selectedModel={selectedModel}
               currentModelObj={currentModelObj}
               showChatModelMenu={showChatModelMenu}
@@ -1992,6 +2263,8 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               chatDraft={chatDraft}
               setChatDraft={setChatDraft}
               sendChatMessage={() => sendChatMessage()}
+              chatTab={chatTab}
+              setChatTab={setChatTab}
             />
           )}
 
@@ -2025,7 +2298,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               setHopping={setHopping}
               researchModel={researchModel}
               setResearchModel={setResearchModel}
-              models={MODELS}
+              models={catalogModels}
               appVersion={appVersion}
               patchesCount={patches.length}
               notify={notify}
@@ -2058,6 +2331,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               showLlmKey={showLlmKey}
               setShowLlmKey={setShowLlmKey}
               handleTestLlmProvider={handleTestLlmProvider}
+              onClearLlmKey={handleClearLlmKey}
             />
           )}
         </Suspense>
@@ -2083,7 +2357,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
             setPrompt={setPrompt}
             runSlash={runSlash}
             handleSend={handleSend}
-            models={MODELS}
+            models={catalogModels}
             selectedModel={selectedModel}
             currentModelObj={currentModelObj}
             showModelMenu={showModelMenu}
@@ -2115,30 +2389,30 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
           </div>
         )}
 
-        {sidebarOpen && (
-          <Suspense fallback={null}>
-            <SidebarDrawer
-              open={sidebarOpen}
-              onClose={() => setSidebarOpen(false)}
-              user={user}
-              authReady={authReady}
-              authBusy={authBusy}
-              onSignIn={handleSignIn}
-              onSignOut={handleSignOut}
-              sidebarItems={sidebarItems}
-              sidebarSearchQuery={sidebarSearchQuery}
-              setSidebarSearchQuery={setSidebarSearchQuery}
-              view={view}
-              openView={openView}
-              projectsList={projectsList}
-              activeProject={activeProject}
-              setActiveProject={setActiveProject}
-              addProject={addProject}
-              deleteProject={deleteProject}
-              notify={notify}
-            />
-          </Suspense>
-        )}
+        <SidebarDrawer
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          user={user}
+          authReady={authReady}
+          authBusy={authBusy}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          sidebarItems={sidebarItems}
+          sidebarSearchQuery={sidebarSearchQuery}
+          setSidebarSearchQuery={setSidebarSearchQuery}
+          view={view}
+          openView={openView}
+          projectsList={projectsList}
+          chatSessions={chatSessions}
+          activeChatId={activeChatId}
+          openChat={openChat}
+          deleteChatSession={deleteChatSession}
+          activeProject={activeProject}
+          setActiveProject={setActiveProject}
+          addProject={addProject}
+          deleteProject={deleteProject}
+          notify={notify}
+        />
 
         {showSelfImprovementModal && (
           <Suspense fallback={null}>
@@ -2147,6 +2421,8 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               onClose={() => setShowSelfImprovementModal(false)}
               job={selfImprovementJob}
               setJob={setSelfImprovementJob}
+              history={selfImprovementHistory}
+              setHistory={setSelfImprovementHistory}
               tab={selfImprovementTab}
               setTab={setSelfImprovementTab}
               brainstormRounds={brainstormRounds}

@@ -1,0 +1,1275 @@
+{
+  "id": "doc_g9dfri_vmme",
+  "name": "Blank Canvas 1",
+  "updatedAt": "2026-12-04T01:00:27.736Z",
+  "kit": "simple-ds",
+  "variables": {
+    "mode": "light",
+    "kit": "simple-ds",
+    "paletteName": "Studio Cobalt",
+    "bg": "#f8fafc",
+    "surface": "#ffffff",
+    "surfaceAlt": "#f1f5f9",
+    "text": "#0f172a",
+    "textMuted": "#64748b",
+    "primary": "#0d99ff",
+    "primaryText": "#ffffff",
+    "border": "#e2e8f0",
+    "radiusBase": 12,
+    "spacingScale": 1,
+    "fontDisplay": "Plus Jakarta Sans",
+    "fontBody": "Public Sans"
+  },
+  "activePageId": "page_y6bgvl_vmme",
+  "pages": [
+    {
+      "id": "page_y6bgvl_vmme",
+      "name": "Page 1",
+      "viewport": "desktop",
+      "root": {
+        "id": "root_y62js5_vmme",
+        "name": "Desktop Frame",
+        "type": "FRAME",
+        "width": 1200,
+        "height": 820,
+        "layoutMode": "VERTICAL",
+        "primaryAxisAlignItems": "MIN",
+        "counterAxisAlignItems": "STRETCH",
+        "itemSpacing": 20,
+        "paddingTop": 28,
+        "paddingRight": 32,
+        "paddingBottom": 28,
+        "paddingLeft": 32,
+        "layoutSizingHorizontal": "FIXED",
+        "layoutSizingVertical": "FIXED",
+        "clipsContent": true,
+        "fills": [
+          {
+            "type": "SOLID",
+            "color": "#f8fafc",
+            "tokenRef": "bg"
+          }
+        ],
+        "children": [
+          {
+            "id": "frame_thhvmr_vst6",
+            "name": "Auto Layout Frame",
+            "type": "COMPONENT",
+            "width": 320,
+            "height": 140,
+            "layoutMode": "VERTICAL",
+            "primaryAxisAlignItems": "MIN",
+            "counterAxisAlignItems": "MIN",
+            "itemSpacing": 12,
+            "paddingTop": 20,
+            "paddingRight": 20,
+            "paddingBottom": 20,
+            "paddingLeft": 20,
+            "layoutSizingHorizontal": "FILL",
+            "layoutSizingVertical": "HUG",
+            "cornerRadius": 12,
+            "fills": [
+              {
+                "type": "SOLID",
+                "color": "#ffffff",
+                "tokenRef": "surface"
+              }
+            ],
+            "strokes": [
+              {
+                "type": "SOLID",
+                "color": "#e2e8f0",
+                "tokenRef": "border"
+              }
+            ],
+            "strokeWeight": 1,
+            "children": [
+              {
+                "id": "vec_qo5ki7_vtv2",
+                "name": "Icon / settings",
+                "type": "VECTOR",
+                "width": 24,
+                "height": 24,
+                "strokeWeight": 2,
+                "svgPath": "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6m7.4-1.5l1.6-1.2-2-3.5-1.9.6a7.6 7.6 0 0 0-1.6-.9L15 6.5h-6l-.5 2a7.6 7.6 0 0 0-1.6.9L5 8.8l-2 3.5 1.6 1.2a7.6 7.6 0 0 0 0 1.9L3 16.6l2 3.5 1.9-.6a7.6 7.6 0 0 0 1.6.9l.5 2h6l.5-2a7.6 7.6 0 0 0 1.6-.9l1.9.6 2-3.5-1.6-1.2a7 7 0 0 0 0-1.9z",
+                "fills": [
+                  {
+                    "type": "SOLID",
+                    "color": "#0d99ff",
+                    "tokenRef": "primary"
+                  }
+                ],
+                "layoutSizingHorizontal": "FIXED",
+                "layoutSizingVertical": "FIXED",
+                "interactions": [
+                  {
+                    "id": "int_hqwkoh_0uhp",
+                    "trigger": "ON_CLICK",
+                    "action": "NAVIGATE_TO",
+                    "destinationPageId": "page_8fql2u_vuxx",
+                    "transition": "DISSOLVE"
+                  }
+                ]
+              },
+              {
+                "id": "component_2n60dx_xboj",
+                "name": "Auto Layout Frame Instance",
+                "type": "FRAME",
+                "width": 320,
+                "height": 140,
+                "layoutMode": "VERTICAL",
+                "primaryAxisAlignItems": "MIN",
+                "counterAxisAlignItems": "MIN",
+                "itemSpacing": 12,
+                "paddingTop": 20,
+                "paddingRight": 20,
+                "paddingBottom": 20,
+                "paddingLeft": 20,
+                "layoutSizingHorizontal": "FILL",
+                "layoutSizingVertical": "HUG",
+                "cornerRadius": 12,
+                "fills": [
+                  {
+                    "type": "SOLID",
+                    "color": "#ffffff",
+                    "tokenRef": "surface"
+                  }
+                ],
+                "strokes": [
+                  {
+                    "type": "SOLID",
+                    "color": "#e2e8f0",
+                    "tokenRef": "border"
+                  }
+                ],
+                "strokeWeight": 1,
+                "children": [
+                  {
+                    "id": "vector_z8dii5_xboj",
+                    "name": "Vector Icon",
+                    "type": "VECTOR",
+                    "width": 24,
+                    "height": 24,
+                    "strokeWeight": 2,
+                    "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                    "fills": [
+                      {
+                        "type": "SOLID",
+                        "color": "#0d99ff",
+                        "tokenRef": "primary"
+                      }
+                    ],
+                    "layoutSizingHorizontal": "FIXED",
+                    "layoutSizingVertical": "FIXED"
+                  },
+                  {
+                    "id": "component_ia0eyd_xkqu",
+                    "name": "Auto Layout Frame Instance",
+                    "type": "INSTANCE",
+                    "width": 320,
+                    "height": 140,
+                    "layoutMode": "VERTICAL",
+                    "primaryAxisAlignItems": "MIN",
+                    "counterAxisAlignItems": "MIN",
+                    "itemSpacing": 12,
+                    "paddingTop": 20,
+                    "paddingRight": 20,
+                    "paddingBottom": 20,
+                    "paddingLeft": 20,
+                    "layoutSizingHorizontal": "FILL",
+                    "layoutSizingVertical": "HUG",
+                    "cornerRadius": 12,
+                    "fills": [
+                      {
+                        "type": "SOLID",
+                        "color": "#ffffff",
+                        "tokenRef": "surface"
+                      }
+                    ],
+                    "strokes": [
+                      {
+                        "type": "SOLID",
+                        "color": "#e2e8f0",
+                        "tokenRef": "border"
+                      }
+                    ],
+                    "strokeWeight": 1,
+                    "children": [
+                      {
+                        "id": "vector_s0rgzp_0d0z",
+                        "name": "Vector Icon",
+                        "type": "VECTOR",
+                        "width": 24,
+                        "height": 24,
+                        "strokeWeight": 2,
+                        "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                        "fills": [
+                          {
+                            "type": "SOLID",
+                            "color": "#0d99ff",
+                            "tokenRef": "primary"
+                          }
+                        ],
+                        "layoutSizingHorizontal": "FIXED",
+                        "layoutSizingVertical": "FIXED"
+                      },
+                      {
+                        "id": "frame_tnh3j0_0d0z",
+                        "name": "Auto Layout Frame Instance",
+                        "type": "FRAME",
+                        "width": 320,
+                        "height": 140,
+                        "layoutMode": "VERTICAL",
+                        "primaryAxisAlignItems": "MIN",
+                        "counterAxisAlignItems": "MIN",
+                        "itemSpacing": 12,
+                        "paddingTop": 20,
+                        "paddingRight": 20,
+                        "paddingBottom": 20,
+                        "paddingLeft": 20,
+                        "layoutSizingHorizontal": "FILL",
+                        "layoutSizingVertical": "HUG",
+                        "cornerRadius": 12,
+                        "fills": [
+                          {
+                            "type": "SOLID",
+                            "color": "#ffffff",
+                            "tokenRef": "surface"
+                          }
+                        ],
+                        "strokes": [
+                          {
+                            "type": "SOLID",
+                            "color": "#e2e8f0",
+                            "tokenRef": "border"
+                          }
+                        ],
+                        "strokeWeight": 1,
+                        "children": [
+                          {
+                            "id": "vector_aq183t_0d0z",
+                            "name": "Vector Icon",
+                            "type": "VECTOR",
+                            "width": 24,
+                            "height": 24,
+                            "strokeWeight": 2,
+                            "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                            "fills": [
+                              {
+                                "type": "SOLID",
+                                "color": "#0d99ff",
+                                "tokenRef": "primary"
+                              }
+                            ],
+                            "layoutSizingHorizontal": "FIXED",
+                            "layoutSizingVertical": "FIXED"
+                          },
+                          {
+                            "id": "instance_mtxpt1_0d0z",
+                            "name": "Auto Layout Frame Instance",
+                            "type": "INSTANCE",
+                            "width": 320,
+                            "height": 140,
+                            "layoutMode": "VERTICAL",
+                            "primaryAxisAlignItems": "MIN",
+                            "counterAxisAlignItems": "MIN",
+                            "itemSpacing": 12,
+                            "paddingTop": 20,
+                            "paddingRight": 20,
+                            "paddingBottom": 20,
+                            "paddingLeft": 20,
+                            "layoutSizingHorizontal": "FILL",
+                            "layoutSizingVertical": "HUG",
+                            "cornerRadius": 12,
+                            "fills": [
+                              {
+                                "type": "SOLID",
+                                "color": "#ffffff",
+                                "tokenRef": "surface"
+                              }
+                            ],
+                            "strokes": [
+                              {
+                                "type": "SOLID",
+                                "color": "#e2e8f0",
+                                "tokenRef": "border"
+                              }
+                            ],
+                            "strokeWeight": 1,
+                            "children": [
+                              {
+                                "id": "vector_5islxq_0d0z",
+                                "name": "Vector Icon",
+                                "type": "VECTOR",
+                                "width": 24,
+                                "height": 24,
+                                "strokeWeight": 2,
+                                "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                                "fills": [
+                                  {
+                                    "type": "SOLID",
+                                    "color": "#0d99ff",
+                                    "tokenRef": "primary"
+                                  }
+                                ],
+                                "layoutSizingHorizontal": "FIXED",
+                                "layoutSizingVertical": "FIXED"
+                              },
+                              {
+                                "id": "frame_wutc47_0d0z",
+                                "name": "Auto Layout Frame Instance",
+                                "type": "FRAME",
+                                "width": 320,
+                                "height": 140,
+                                "layoutMode": "VERTICAL",
+                                "primaryAxisAlignItems": "MIN",
+                                "counterAxisAlignItems": "MIN",
+                                "itemSpacing": 12,
+                                "paddingTop": 20,
+                                "paddingRight": 20,
+                                "paddingBottom": 20,
+                                "paddingLeft": 20,
+                                "layoutSizingHorizontal": "FILL",
+                                "layoutSizingVertical": "HUG",
+                                "cornerRadius": 12,
+                                "fills": [
+                                  {
+                                    "type": "SOLID",
+                                    "color": "#ffffff",
+                                    "tokenRef": "surface"
+                                  }
+                                ],
+                                "strokes": [
+                                  {
+                                    "type": "SOLID",
+                                    "color": "#e2e8f0",
+                                    "tokenRef": "border"
+                                  }
+                                ],
+                                "strokeWeight": 1,
+                                "children": [
+                                  {
+                                    "id": "vector_ivht1c_0d0z",
+                                    "name": "Vector Icon",
+                                    "type": "VECTOR",
+                                    "width": 24,
+                                    "height": 24,
+                                    "strokeWeight": 2,
+                                    "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                                    "fills": [
+                                      {
+                                        "type": "SOLID",
+                                        "color": "#0d99ff",
+                                        "tokenRef": "primary"
+                                      }
+                                    ],
+                                    "layoutSizingHorizontal": "FIXED",
+                                    "layoutSizingVertical": "FIXED"
+                                  },
+                                  {
+                                    "id": "instance_x9f47g_0d0z",
+                                    "name": "Auto Layout Frame Instance",
+                                    "type": "INSTANCE",
+                                    "width": 320,
+                                    "height": 140,
+                                    "layoutMode": "VERTICAL",
+                                    "primaryAxisAlignItems": "MIN",
+                                    "counterAxisAlignItems": "MIN",
+                                    "itemSpacing": 12,
+                                    "paddingTop": 20,
+                                    "paddingRight": 20,
+                                    "paddingBottom": 20,
+                                    "paddingLeft": 20,
+                                    "layoutSizingHorizontal": "FILL",
+                                    "layoutSizingVertical": "HUG",
+                                    "cornerRadius": 12,
+                                    "fills": [
+                                      {
+                                        "type": "SOLID",
+                                        "color": "#ffffff",
+                                        "tokenRef": "surface"
+                                      }
+                                    ],
+                                    "strokes": [
+                                      {
+                                        "type": "SOLID",
+                                        "color": "#e2e8f0",
+                                        "tokenRef": "border"
+                                      }
+                                    ],
+                                    "strokeWeight": 1,
+                                    "children": [
+                                      {
+                                        "id": "vector_e8f0g6_0d0z",
+                                        "name": "Vector Icon",
+                                        "type": "VECTOR",
+                                        "width": 24,
+                                        "height": 24,
+                                        "strokeWeight": 2,
+                                        "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                                        "fills": [
+                                          {
+                                            "type": "SOLID",
+                                            "color": "#0d99ff",
+                                            "tokenRef": "primary"
+                                          }
+                                        ],
+                                        "layoutSizingHorizontal": "FIXED",
+                                        "layoutSizingVertical": "FIXED"
+                                      },
+                                      {
+                                        "id": "rectangle_xk854g_0d0z",
+                                        "name": "Divider Line",
+                                        "type": "RECTANGLE",
+                                        "width": 320,
+                                        "height": 1,
+                                        "cornerRadius": 0,
+                                        "fills": [
+                                          {
+                                            "type": "SOLID",
+                                            "color": "#e2e8f0",
+                                            "tokenRef": "border"
+                                          }
+                                        ],
+                                        "layoutSizingHorizontal": "FILL",
+                                        "layoutSizingVertical": "FIXED"
+                                      }
+                                    ],
+                                    "layoutPositioning": "ABSOLUTE",
+                                    "x": 408,
+                                    "y": 0,
+                                    "individualPadding": true,
+                                    "layoutWrap": "WRAP",
+                                    "counterAxisSpacing": 12,
+                                    "cornerRadii": {
+                                      "topLeft": 12,
+                                      "topRight": 12,
+                                      "bottomRight": 12,
+                                      "bottomLeft": 12
+                                    },
+                                    "effects": [
+                                      {
+                                        "type": "DROP_SHADOW",
+                                        "color": "#00000018",
+                                        "offsetX": 0,
+                                        "offsetY": 6,
+                                        "blur": 18,
+                                        "spread": 0,
+                                        "visible": true
+                                      },
+                                      {
+                                        "type": "BACKGROUND_BLUR",
+                                        "color": "#00000000",
+                                        "offsetX": 0,
+                                        "offsetY": 0,
+                                        "blur": 12,
+                                        "visible": true
+                                      }
+                                    ],
+                                    "variantProperties": {
+                                      "variant": "default",
+                                      "size": "sm"
+                                    },
+                                    "variantDefinitions": {
+                                      "size": [
+                                        "sm",
+                                        "lg"
+                                      ]
+                                    },
+                                    "masterComponentId": "frame_thhvmr_vst6"
+                                  }
+                                ],
+                                "layoutPositioning": "ABSOLUTE",
+                                "x": 408,
+                                "y": 0,
+                                "individualPadding": true,
+                                "layoutWrap": "WRAP",
+                                "counterAxisSpacing": 12,
+                                "cornerRadii": {
+                                  "topLeft": 12,
+                                  "topRight": 12,
+                                  "bottomRight": 12,
+                                  "bottomLeft": 12
+                                },
+                                "effects": [
+                                  {
+                                    "type": "DROP_SHADOW",
+                                    "color": "#00000018",
+                                    "offsetX": 0,
+                                    "offsetY": 6,
+                                    "blur": 18,
+                                    "spread": 0,
+                                    "visible": true
+                                  },
+                                  {
+                                    "type": "BACKGROUND_BLUR",
+                                    "color": "#00000000",
+                                    "offsetX": 0,
+                                    "offsetY": 0,
+                                    "blur": 12,
+                                    "visible": true
+                                  }
+                                ],
+                                "variantProperties": {
+                                  "variant": "default",
+                                  "size": "lg"
+                                },
+                                "variantDefinitions": {
+                                  "size": [
+                                    "sm",
+                                    "lg"
+                                  ]
+                                }
+                              }
+                            ],
+                            "layoutPositioning": "ABSOLUTE",
+                            "x": 408,
+                            "y": 0,
+                            "individualPadding": true,
+                            "layoutWrap": "WRAP",
+                            "counterAxisSpacing": 12,
+                            "cornerRadii": {
+                              "topLeft": 12,
+                              "topRight": 12,
+                              "bottomRight": 12,
+                              "bottomLeft": 12
+                            },
+                            "effects": [
+                              {
+                                "type": "DROP_SHADOW",
+                                "color": "#00000018",
+                                "offsetX": 0,
+                                "offsetY": 6,
+                                "blur": 18,
+                                "spread": 0,
+                                "visible": true
+                              },
+                              {
+                                "type": "BACKGROUND_BLUR",
+                                "color": "#00000000",
+                                "offsetX": 0,
+                                "offsetY": 0,
+                                "blur": 12,
+                                "visible": true
+                              }
+                            ],
+                            "variantProperties": {
+                              "variant": "default",
+                              "size": "sm"
+                            },
+                            "variantDefinitions": {
+                              "size": [
+                                "sm",
+                                "lg"
+                              ]
+                            },
+                            "opacity": 0.85,
+                            "masterComponentId": "frame_thhvmr_vst6"
+                          }
+                        ],
+                        "layoutPositioning": "ABSOLUTE",
+                        "x": 408,
+                        "y": 0,
+                        "individualPadding": true,
+                        "layoutWrap": "WRAP",
+                        "counterAxisSpacing": 12,
+                        "cornerRadii": {
+                          "topLeft": 12,
+                          "topRight": 12,
+                          "bottomRight": 12,
+                          "bottomLeft": 12
+                        },
+                        "effects": [
+                          {
+                            "type": "DROP_SHADOW",
+                            "color": "#00000018",
+                            "offsetX": 0,
+                            "offsetY": 6,
+                            "blur": 18,
+                            "spread": 0,
+                            "visible": true
+                          },
+                          {
+                            "type": "BACKGROUND_BLUR",
+                            "color": "#00000000",
+                            "offsetX": 0,
+                            "offsetY": 0,
+                            "blur": 12,
+                            "visible": true
+                          }
+                        ],
+                        "variantProperties": {
+                          "variant": "default",
+                          "size": "lg"
+                        },
+                        "variantDefinitions": {
+                          "size": [
+                            "sm",
+                            "lg"
+                          ]
+                        }
+                      }
+                    ],
+                    "layoutPositioning": "ABSOLUTE",
+                    "x": 408,
+                    "y": 0,
+                    "individualPadding": true,
+                    "layoutWrap": "WRAP",
+                    "counterAxisSpacing": 12,
+                    "cornerRadii": {
+                      "topLeft": 12,
+                      "topRight": 12,
+                      "bottomRight": 12,
+                      "bottomLeft": 12
+                    },
+                    "effects": [
+                      {
+                        "type": "DROP_SHADOW",
+                        "color": "#00000018",
+                        "offsetX": 0,
+                        "offsetY": 6,
+                        "blur": 18,
+                        "spread": 0,
+                        "visible": true
+                      },
+                      {
+                        "type": "BACKGROUND_BLUR",
+                        "color": "#00000000",
+                        "offsetX": 0,
+                        "offsetY": 0,
+                        "blur": 12,
+                        "visible": true
+                      }
+                    ],
+                    "variantProperties": {
+                      "variant": "default",
+                      "size": "sm"
+                    },
+                    "variantDefinitions": {
+                      "size": [
+                        "sm",
+                        "lg"
+                      ]
+                    },
+                    "opacity": 0.85,
+                    "masterComponentId": "frame_thhvmr_vst6"
+                  }
+                ],
+                "layoutPositioning": "ABSOLUTE",
+                "x": 408,
+                "y": 0,
+                "individualPadding": true,
+                "layoutWrap": "WRAP",
+                "counterAxisSpacing": 12,
+                "cornerRadii": {
+                  "topLeft": 12,
+                  "topRight": 12,
+                  "bottomRight": 12,
+                  "bottomLeft": 12
+                },
+                "effects": [
+                  {
+                    "type": "DROP_SHADOW",
+                    "color": "#00000018",
+                    "offsetX": 0,
+                    "offsetY": 6,
+                    "blur": 18,
+                    "spread": 0,
+                    "visible": true
+                  },
+                  {
+                    "type": "BACKGROUND_BLUR",
+                    "color": "#00000000",
+                    "offsetX": 0,
+                    "offsetY": 0,
+                    "blur": 12,
+                    "visible": true
+                  }
+                ],
+                "variantProperties": {
+                  "variant": "default",
+                  "size": "lg"
+                },
+                "variantDefinitions": {
+                  "size": [
+                    "sm",
+                    "lg"
+                  ]
+                }
+              }
+            ],
+            "layoutPositioning": "ABSOLUTE",
+            "x": 408,
+            "y": 0,
+            "individualPadding": true,
+            "layoutWrap": "WRAP",
+            "counterAxisSpacing": 12,
+            "cornerRadii": {
+              "topLeft": 12,
+              "topRight": 12,
+              "bottomRight": 12,
+              "bottomLeft": 12
+            },
+            "effects": [
+              {
+                "type": "DROP_SHADOW",
+                "color": "#00000018",
+                "offsetX": 0,
+                "offsetY": 6,
+                "blur": 18,
+                "spread": 0,
+                "visible": true
+              },
+              {
+                "type": "BACKGROUND_BLUR",
+                "color": "#00000000",
+                "offsetX": 0,
+                "offsetY": 0,
+                "blur": 12,
+                "visible": true
+              }
+            ],
+            "variantProperties": {
+              "variant": "default",
+              "size": "sm"
+            },
+            "variantDefinitions": {
+              "size": [
+                "sm",
+                "lg"
+              ]
+            },
+            "opacity": 0.85
+          }
+        ]
+      }
+    },
+    {
+      "id": "page_8fql2u_vuxx",
+      "name": "Page 2 · Mobile",
+      "viewport": "mobile",
+      "root": {
+        "id": "root_tu49il_vuxx",
+        "name": "Mobile Screen",
+        "type": "FRAME",
+        "width": 390,
+        "height": 844,
+        "minHeight": 844,
+        "layoutMode": "VERTICAL",
+        "primaryAxisAlignItems": "MIN",
+        "counterAxisAlignItems": "STRETCH",
+        "itemSpacing": 20,
+        "paddingTop": 20,
+        "paddingRight": 16,
+        "paddingBottom": 24,
+        "paddingLeft": 16,
+        "layoutSizingHorizontal": "FIXED",
+        "layoutSizingVertical": "HUG",
+        "clipsContent": true,
+        "fills": [
+          {
+            "type": "SOLID",
+            "color": "#f8fafc",
+            "tokenRef": "bg"
+          }
+        ],
+        "children": []
+      }
+    }
+  ],
+  "projectId": "workspace-app",
+  "projectName": "AgentForge Workspace",
+  "components": [
+    {
+      "id": "frame_thhvmr_vst6",
+      "name": "Auto Layout Frame",
+      "type": "COMPONENT",
+      "width": 320,
+      "height": 140,
+      "layoutMode": "VERTICAL",
+      "primaryAxisAlignItems": "MIN",
+      "counterAxisAlignItems": "MIN",
+      "itemSpacing": 12,
+      "paddingTop": 20,
+      "paddingRight": 20,
+      "paddingBottom": 20,
+      "paddingLeft": 20,
+      "layoutSizingHorizontal": "FILL",
+      "layoutSizingVertical": "HUG",
+      "cornerRadius": 12,
+      "fills": [
+        {
+          "type": "SOLID",
+          "color": "#ffffff",
+          "tokenRef": "surface"
+        }
+      ],
+      "strokes": [
+        {
+          "type": "SOLID",
+          "color": "#e2e8f0",
+          "tokenRef": "border"
+        }
+      ],
+      "strokeWeight": 1,
+      "children": [
+        {
+          "id": "vec_qo5ki7_vtv2",
+          "name": "Vector Icon",
+          "type": "VECTOR",
+          "width": 24,
+          "height": 24,
+          "strokeWeight": 2,
+          "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+          "fills": [
+            {
+              "type": "SOLID",
+              "color": "#0d99ff",
+              "tokenRef": "primary"
+            }
+          ],
+          "layoutSizingHorizontal": "FIXED",
+          "layoutSizingVertical": "FIXED"
+        },
+        {
+          "id": "component_2n60dx_xboj",
+          "name": "Auto Layout Frame Instance",
+          "type": "FRAME",
+          "width": 320,
+          "height": 140,
+          "layoutMode": "VERTICAL",
+          "primaryAxisAlignItems": "MIN",
+          "counterAxisAlignItems": "MIN",
+          "itemSpacing": 12,
+          "paddingTop": 20,
+          "paddingRight": 20,
+          "paddingBottom": 20,
+          "paddingLeft": 20,
+          "layoutSizingHorizontal": "FILL",
+          "layoutSizingVertical": "HUG",
+          "cornerRadius": 12,
+          "fills": [
+            {
+              "type": "SOLID",
+              "color": "#ffffff",
+              "tokenRef": "surface"
+            }
+          ],
+          "strokes": [
+            {
+              "type": "SOLID",
+              "color": "#e2e8f0",
+              "tokenRef": "border"
+            }
+          ],
+          "strokeWeight": 1,
+          "children": [
+            {
+              "id": "vector_z8dii5_xboj",
+              "name": "Vector Icon",
+              "type": "VECTOR",
+              "width": 24,
+              "height": 24,
+              "strokeWeight": 2,
+              "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+              "fills": [
+                {
+                  "type": "SOLID",
+                  "color": "#0d99ff",
+                  "tokenRef": "primary"
+                }
+              ],
+              "layoutSizingHorizontal": "FIXED",
+              "layoutSizingVertical": "FIXED"
+            },
+            {
+              "id": "component_ia0eyd_xkqu",
+              "name": "Auto Layout Frame Instance",
+              "type": "INSTANCE",
+              "width": 320,
+              "height": 140,
+              "layoutMode": "VERTICAL",
+              "primaryAxisAlignItems": "MIN",
+              "counterAxisAlignItems": "MIN",
+              "itemSpacing": 12,
+              "paddingTop": 20,
+              "paddingRight": 20,
+              "paddingBottom": 20,
+              "paddingLeft": 20,
+              "layoutSizingHorizontal": "FILL",
+              "layoutSizingVertical": "HUG",
+              "cornerRadius": 12,
+              "fills": [
+                {
+                  "type": "SOLID",
+                  "color": "#ffffff",
+                  "tokenRef": "surface"
+                }
+              ],
+              "strokes": [
+                {
+                  "type": "SOLID",
+                  "color": "#e2e8f0",
+                  "tokenRef": "border"
+                }
+              ],
+              "strokeWeight": 1,
+              "children": [
+                {
+                  "id": "vector_gktrid_xwf9",
+                  "name": "Vector Icon",
+                  "type": "VECTOR",
+                  "width": 24,
+                  "height": 24,
+                  "strokeWeight": 2,
+                  "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                  "fills": [
+                    {
+                      "type": "SOLID",
+                      "color": "#0d99ff",
+                      "tokenRef": "primary"
+                    }
+                  ],
+                  "layoutSizingHorizontal": "FIXED",
+                  "layoutSizingVertical": "FIXED"
+                },
+                {
+                  "id": "frame_z8ueuz_xwf9",
+                  "name": "Auto Layout Frame Instance",
+                  "type": "FRAME",
+                  "width": 320,
+                  "height": 140,
+                  "layoutMode": "VERTICAL",
+                  "primaryAxisAlignItems": "MIN",
+                  "counterAxisAlignItems": "MIN",
+                  "itemSpacing": 12,
+                  "paddingTop": 20,
+                  "paddingRight": 20,
+                  "paddingBottom": 20,
+                  "paddingLeft": 20,
+                  "layoutSizingHorizontal": "FILL",
+                  "layoutSizingVertical": "HUG",
+                  "cornerRadius": 12,
+                  "fills": [
+                    {
+                      "type": "SOLID",
+                      "color": "#ffffff",
+                      "tokenRef": "surface"
+                    }
+                  ],
+                  "strokes": [
+                    {
+                      "type": "SOLID",
+                      "color": "#e2e8f0",
+                      "tokenRef": "border"
+                    }
+                  ],
+                  "strokeWeight": 1,
+                  "children": [
+                    {
+                      "id": "vector_y96s9e_xwf9",
+                      "name": "Vector Icon",
+                      "type": "VECTOR",
+                      "width": 24,
+                      "height": 24,
+                      "strokeWeight": 2,
+                      "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                      "fills": [
+                        {
+                          "type": "SOLID",
+                          "color": "#0d99ff",
+                          "tokenRef": "primary"
+                        }
+                      ],
+                      "layoutSizingHorizontal": "FIXED",
+                      "layoutSizingVertical": "FIXED"
+                    },
+                    {
+                      "id": "instance_qb3jb3_xwf9",
+                      "name": "Auto Layout Frame Instance",
+                      "type": "INSTANCE",
+                      "width": 320,
+                      "height": 140,
+                      "layoutMode": "VERTICAL",
+                      "primaryAxisAlignItems": "MIN",
+                      "counterAxisAlignItems": "MIN",
+                      "itemSpacing": 12,
+                      "paddingTop": 20,
+                      "paddingRight": 20,
+                      "paddingBottom": 20,
+                      "paddingLeft": 20,
+                      "layoutSizingHorizontal": "FILL",
+                      "layoutSizingVertical": "HUG",
+                      "cornerRadius": 12,
+                      "fills": [
+                        {
+                          "type": "SOLID",
+                          "color": "#ffffff",
+                          "tokenRef": "surface"
+                        }
+                      ],
+                      "strokes": [
+                        {
+                          "type": "SOLID",
+                          "color": "#e2e8f0",
+                          "tokenRef": "border"
+                        }
+                      ],
+                      "strokeWeight": 1,
+                      "children": [
+                        {
+                          "id": "vector_eqf351_xwf9",
+                          "name": "Vector Icon",
+                          "type": "VECTOR",
+                          "width": 24,
+                          "height": 24,
+                          "strokeWeight": 2,
+                          "svgPath": "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+                          "fills": [
+                            {
+                              "type": "SOLID",
+                              "color": "#0d99ff",
+                              "tokenRef": "primary"
+                            }
+                          ],
+                          "layoutSizingHorizontal": "FIXED",
+                          "layoutSizingVertical": "FIXED"
+                        },
+                        {
+                          "id": "rectangle_714kvk_xwf9",
+                          "name": "Divider Line",
+                          "type": "RECTANGLE",
+                          "width": 320,
+                          "height": 1,
+                          "cornerRadius": 0,
+                          "fills": [
+                            {
+                              "type": "SOLID",
+                              "color": "#e2e8f0",
+                              "tokenRef": "border"
+                            }
+                          ],
+                          "layoutSizingHorizontal": "FILL",
+                          "layoutSizingVertical": "FIXED"
+                        }
+                      ],
+                      "layoutPositioning": "ABSOLUTE",
+                      "x": 408,
+                      "y": 0,
+                      "individualPadding": true,
+                      "layoutWrap": "WRAP",
+                      "counterAxisSpacing": 12,
+                      "cornerRadii": {
+                        "topLeft": 12,
+                        "topRight": 12,
+                        "bottomRight": 12,
+                        "bottomLeft": 12
+                      },
+                      "effects": [
+                        {
+                          "type": "DROP_SHADOW",
+                          "color": "#00000018",
+                          "offsetX": 0,
+                          "offsetY": 6,
+                          "blur": 18,
+                          "spread": 0,
+                          "visible": true
+                        },
+                        {
+                          "type": "BACKGROUND_BLUR",
+                          "color": "#00000000",
+                          "offsetX": 0,
+                          "offsetY": 0,
+                          "blur": 12,
+                          "visible": true
+                        }
+                      ],
+                      "variantProperties": {
+                        "variant": "default",
+                        "size": "sm"
+                      },
+                      "variantDefinitions": {
+                        "size": [
+                          "sm",
+                          "lg"
+                        ]
+                      },
+                      "masterComponentId": "frame_thhvmr_vst6"
+                    }
+                  ],
+                  "layoutPositioning": "ABSOLUTE",
+                  "x": 408,
+                  "y": 0,
+                  "individualPadding": true,
+                  "layoutWrap": "WRAP",
+                  "counterAxisSpacing": 12,
+                  "cornerRadii": {
+                    "topLeft": 12,
+                    "topRight": 12,
+                    "bottomRight": 12,
+                    "bottomLeft": 12
+                  },
+                  "effects": [
+                    {
+                      "type": "DROP_SHADOW",
+                      "color": "#00000018",
+                      "offsetX": 0,
+                      "offsetY": 6,
+                      "blur": 18,
+                      "spread": 0,
+                      "visible": true
+                    },
+                    {
+                      "type": "BACKGROUND_BLUR",
+                      "color": "#00000000",
+                      "offsetX": 0,
+                      "offsetY": 0,
+                      "blur": 12,
+                      "visible": true
+                    }
+                  ],
+                  "variantProperties": {
+                    "variant": "default",
+                    "size": "lg"
+                  },
+                  "variantDefinitions": {
+                    "size": [
+                      "sm",
+                      "lg"
+                    ]
+                  }
+                }
+              ],
+              "layoutPositioning": "ABSOLUTE",
+              "x": 408,
+              "y": 0,
+              "individualPadding": true,
+              "layoutWrap": "WRAP",
+              "counterAxisSpacing": 12,
+              "cornerRadii": {
+                "topLeft": 12,
+                "topRight": 12,
+                "bottomRight": 12,
+                "bottomLeft": 12
+              },
+              "effects": [
+                {
+                  "type": "DROP_SHADOW",
+                  "color": "#00000018",
+                  "offsetX": 0,
+                  "offsetY": 6,
+                  "blur": 18,
+                  "spread": 0,
+                  "visible": true
+                },
+                {
+                  "type": "BACKGROUND_BLUR",
+                  "color": "#00000000",
+                  "offsetX": 0,
+                  "offsetY": 0,
+                  "blur": 12,
+                  "visible": true
+                }
+              ],
+              "variantProperties": {
+                "variant": "default",
+                "size": "sm"
+              },
+              "variantDefinitions": {
+                "size": [
+                  "sm",
+                  "lg"
+                ]
+              },
+              "opacity": 0.85,
+              "masterComponentId": "frame_thhvmr_vst6"
+            }
+          ],
+          "layoutPositioning": "ABSOLUTE",
+          "x": 408,
+          "y": 0,
+          "individualPadding": true,
+          "layoutWrap": "WRAP",
+          "counterAxisSpacing": 12,
+          "cornerRadii": {
+            "topLeft": 12,
+            "topRight": 12,
+            "bottomRight": 12,
+            "bottomLeft": 12
+          },
+          "effects": [
+            {
+              "type": "DROP_SHADOW",
+              "color": "#00000018",
+              "offsetX": 0,
+              "offsetY": 6,
+              "blur": 18,
+              "spread": 0,
+              "visible": true
+            },
+            {
+              "type": "BACKGROUND_BLUR",
+              "color": "#00000000",
+              "offsetX": 0,
+              "offsetY": 0,
+              "blur": 12,
+              "visible": true
+            }
+          ],
+          "variantProperties": {
+            "variant": "default",
+            "size": "lg"
+          },
+          "variantDefinitions": {
+            "size": [
+              "sm",
+              "lg"
+            ]
+          }
+        }
+      ],
+      "layoutPositioning": "ABSOLUTE",
+      "x": 408,
+      "y": 0,
+      "individualPadding": true,
+      "layoutWrap": "WRAP",
+      "counterAxisSpacing": 12,
+      "cornerRadii": {
+        "topLeft": 12,
+        "topRight": 12,
+        "bottomRight": 12,
+        "bottomLeft": 12
+      },
+      "effects": [
+        {
+          "type": "DROP_SHADOW",
+          "color": "#00000018",
+          "offsetX": 0,
+          "offsetY": 6,
+          "blur": 18,
+          "spread": 0,
+          "visible": true
+        },
+        {
+          "type": "BACKGROUND_BLUR",
+          "color": "#00000000",
+          "offsetX": 0,
+          "offsetY": 0,
+          "blur": 12,
+          "visible": true
+        }
+      ],
+      "variantProperties": {
+        "variant": "default",
+        "size": "sm"
+      },
+      "variantDefinitions": {
+        "size": [
+          "sm",
+          "lg"
+        ]
+      },
+      "opacity": 0.85
+    }
+  ]
+}

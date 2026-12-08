@@ -71,3 +71,38 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(107, 114, 128, 0.6);
 }
+
+/* Smooth Hardware-Accelerated Drawer Transitions */
+.sidebar-drawer-wrapper {
+  transition: visibility 0s linear 300ms;
+}
+.sidebar-drawer-wrapper.is-open {
+  visibility: visible;
+  pointer-events: auto;
+  transition: visibility 0s linear 0s;
+}
+.sidebar-drawer-wrapper.is-closed {
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0s linear 300ms;
+}
+
+.sidebar-drawer-panel {
+  will-change: transform;
+  transform: translate3d(-100%, 0, 0);
+  transition: transform 260ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.sidebar-drawer-wrapper.is-open .sidebar-drawer-panel {
+  transform: translate3d(0, 0, 0);
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sidebar-drawer-backdrop {
+  will-change: opacity;
+  opacity: 0;
+  transition: opacity 260ms ease-in-out;
+}
+.sidebar-drawer-wrapper.is-open .sidebar-drawer-backdrop {
+  opacity: 1;
+  transition: opacity 300ms cubic-bezier(0.16, 1, 0.3, 1);
+}

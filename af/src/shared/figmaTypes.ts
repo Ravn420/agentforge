@@ -24,20 +24,49 @@ export type DesignTokenKey =
   | "border";
 
 export interface DesignPaint {
-  type: "SOLID";
+  type: "SOLID" | "GRADIENT_LINEAR";
   color: string;
   opacity?: number;
   tokenRef?: DesignTokenKey;
+  gradientToColor?: string;
+  gradientToTokenRef?: DesignTokenKey;
+  gradientAngle?: number;
 }
 
 export interface DesignEffect {
-  type: "DROP_SHADOW";
+  type: "DROP_SHADOW" | "INNER_SHADOW" | "LAYER_BLUR" | "BACKGROUND_BLUR";
   color: string;
   offsetX: number;
   offsetY: number;
   blur: number;
   spread?: number;
   visible?: boolean;
+}
+
+export type BlendMode = "NORMAL" | "MULTIPLY" | "SCREEN" | "OVERLAY" | "DARKEN" | "LIGHTEN";
+
+export type ConstraintHorizontal = "LEFT" | "RIGHT" | "CENTER" | "LEFT_RIGHT" | "SCALE";
+export type ConstraintVertical = "TOP" | "BOTTOM" | "CENTER" | "TOP_BOTTOM" | "SCALE";
+
+export interface DesignConstraints {
+  horizontal: ConstraintHorizontal;
+  vertical: ConstraintVertical;
+}
+
+export interface CornerRadii {
+  topLeft: number;
+  topRight: number;
+  bottomRight: number;
+  bottomLeft: number;
+}
+
+export interface DesignInteraction {
+  id: string;
+  trigger: "ON_CLICK" | "ON_HOVER";
+  action: "NAVIGATE_TO" | "OPEN_OVERLAY" | "BACK" | "SCROLL_TO";
+  destinationPageId?: string;
+  destinationNodeId?: string;
+  transition?: "INSTANT" | "DISSOLVE" | "SLIDE_LEFT";
 }
 
 export interface DesignTextStyle {
@@ -47,7 +76,10 @@ export interface DesignTextStyle {
   lineHeight: number;
   letterSpacing?: number;
   textAlign?: "LEFT" | "CENTER" | "RIGHT";
+  textTransform?: "NONE" | "UPPERCASE" | "LOWERCASE" | "CAPITALIZE";
 }
+
+export type StrokeSides = "ALL" | "TOP" | "BOTTOM" | "LEFT" | "RIGHT";
 
 export interface DesignNode {
   id: string;
@@ -59,26 +91,40 @@ export interface DesignNode {
   y?: number;
   width: number;
   height: number;
+  minHeight?: number;
   layoutMode?: LayoutMode;
+  layoutWrap?: "NO_WRAP" | "WRAP";
+  layoutPositioning?: "AUTO" | "ABSOLUTE";
+  counterAxisSpacing?: number;
   primaryAxisAlignItems?: PrimaryAxisAlign;
   counterAxisAlignItems?: CounterAxisAlign;
   itemSpacing?: number;
+  individualPadding?: boolean;
   paddingTop?: number;
   paddingRight?: number;
   paddingBottom?: number;
   paddingLeft?: number;
   layoutSizingHorizontal?: LayoutSizing;
   layoutSizingVertical?: LayoutSizing;
+  constraints?: DesignConstraints;
   clipsContent?: boolean;
   fills?: DesignPaint[];
   strokes?: DesignPaint[];
   strokeWeight?: number;
+  strokeSides?: StrokeSides;
   cornerRadius?: number;
+  cornerRadii?: CornerRadii;
   opacity?: number;
+  blendMode?: BlendMode;
   effects?: DesignEffect[];
   characters?: string;
   textStyle?: DesignTextStyle;
   componentKey?: string;
+  masterComponentId?: string;
+  componentSetId?: string;
+  variantProperties?: Record<string, string>;
+  variantDefinitions?: Record<string, string[]>;
+  interactions?: DesignInteraction[];
   svgPath?: string;
   children?: DesignNode[];
 }
@@ -113,12 +159,74 @@ export interface DesignPage {
 
 export interface DesignDocument {
   id: string;
+  ownerId?: string;
   name: string;
   updatedAt: string;
   kit: DesignKitId;
   variables: DesignVariables;
   activePageId: string;
   pages: DesignPage[];
+  components?: DesignNode[];
+  projectId?: string;
+  projectName?: string;
+  projectScanSummary?: string;
+  implementedPath?: string;
+}
+
+export const FIGMA_ICON_PATHS: Record<string, string> = {
+  home: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z",
+  dashboard: "M3 3h8v9H3zm10 0h8v5h-8zm0 7h8v11h-8zM3 14h8v7H3z",
+  chart: "M4 19h16M7 16v-5m5 5V7m5 9v-7",
+  users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m7-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8m13 10v-2a4 4 0 0 0-3-3.87m-4-12a4 4 0 0 1 0 7.75",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6m7.4-1.5l1.6-1.2-2-3.5-1.9.6a7.6 7.6 0 0 0-1.6-.9L15 6.5h-6l-.5 2a7.6 7.6 0 0 0-1.6.9L5 8.8l-2 3.5 1.6 1.2a7.6 7.6 0 0 0 0 1.9L3 16.6l2 3.5 1.9-.6a7.6 7.6 0 0 0 1.6.9l.5 2h6l.5-2a7.6 7.6 0 0 0 1.6-.9l1.9.6 2-3.5-1.6-1.2a7 7 0 0 0 0-1.9z",
+  bell: "M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9m-4.27 13a2 2 0 0 1-3.46 0",
+  search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16m10 2l-4.35-4.35",
+  plus: "M12 5v14M5 12h14",
+  arrowRight: "M5 12h14m-6-6l6 6-6 6",
+  check: "M20 6L9 17l-5-5",
+  shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+  sparkles: "M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z",
+  wallet: "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm13 5h5",
+  calendar: "M4 6h16a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1m4-4v4m8-4v4M3 10h18",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18m0-13v5l3 2",
+  folder: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  zap: "M13 2L3 14h9l-1 8 10-12h-9z",
+  sliders: "M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6",
+  star: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
+  heart: "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z",
+  play: "M6 4l14 8-14 8V4z",
+  layers: "M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5",
+};
+
+export interface DesignAvailableModel {
+  id: string;
+  name: string;
+  provider: string;
+  badge: string;
+  reason: string;
+}
+
+export interface ProjectDesignScanResult {
+  success: boolean;
+  projectId: string;
+  projectName: string;
+  framework: string;
+  scannedFilesCount: number;
+  scannedPaths: string[];
+  routes: string[];
+  components: string[];
+  designTokens: {
+    fonts: string[];
+    colors: string[];
+    cssVariables: string[];
+    hasTailwind: boolean;
+  };
+  packageDependencies: string[];
+  tasksSummary: string[];
+  recommendedScreens: string[];
+  architectureSummary: string;
+  scanBrief: string;
+  scannedAt: string;
 }
 
 export interface DesignKitPreset {
@@ -357,6 +465,21 @@ export function resolvePaintColor(paint: DesignPaint | undefined, vars: DesignVa
     return vars[paint.tokenRef];
   }
   return paint.color || "transparent";
+}
+
+export function resolvePaintBackground(paint: DesignPaint | undefined, vars: DesignVariables): string {
+  if (!paint) return "transparent";
+  const fromColor = hexWithOpacity(resolvePaintColor(paint, vars), paint.opacity ?? 1);
+  if (paint.type === "GRADIENT_LINEAR") {
+    const rawTo =
+      paint.gradientToTokenRef && vars[paint.gradientToTokenRef]
+        ? vars[paint.gradientToTokenRef]
+        : paint.gradientToColor || resolvePaintColor(paint, vars);
+    const toColor = hexWithOpacity(rawTo, paint.opacity ?? 1);
+    const angle = typeof paint.gradientAngle === "number" ? paint.gradientAngle : 135;
+    return `linear-gradient(${angle}deg, ${fromColor} 0%, ${toColor} 100%)`;
+  }
+  return fromColor;
 }
 
 export function hexWithOpacity(hex: string, opacity = 1): string {
@@ -1090,6 +1213,53 @@ export function createStarterDocument(
   };
 }
 
+export function createEmptyDocument(
+  name = "Untitled Design",
+  kit: DesignKitId = "simple-ds",
+  viewport?: DesignViewport,
+  mode: "light" | "dark" = "light"
+): DesignDocument {
+  const vars = createVariablesForKit(kit, mode);
+  const vp = viewport || DESIGN_KIT_PRESETS[kit].defaultViewport;
+  const dims = VIEWPORT_DIMENSIONS[vp];
+  const pageId = uid("page");
+  return {
+    id: uid("doc"),
+    name,
+    updatedAt: new Date().toISOString(),
+    kit,
+    variables: vars,
+    activePageId: pageId,
+    pages: [
+      {
+        id: pageId,
+        name: "Page 1",
+        viewport: vp,
+        root: {
+          id: uid("root"),
+          name: vp === "mobile" ? "Mobile Screen" : vp === "tablet" ? "Tablet Screen" : "Desktop Frame",
+          type: "FRAME",
+          width: dims.width,
+          height: dims.height,
+          layoutMode: "VERTICAL",
+          primaryAxisAlignItems: "MIN",
+          counterAxisAlignItems: "STRETCH",
+          itemSpacing: Math.round(20 * vars.spacingScale),
+          paddingTop: Math.round(28 * vars.spacingScale),
+          paddingRight: Math.round(vp === "mobile" ? 16 : 32 * vars.spacingScale),
+          paddingBottom: Math.round(28 * vars.spacingScale),
+          paddingLeft: Math.round(vp === "mobile" ? 16 : 32 * vars.spacingScale),
+          layoutSizingHorizontal: "FIXED",
+          layoutSizingVertical: "FIXED",
+          clipsContent: true,
+          fills: [{ type: "SOLID", color: vars.bg, tokenRef: "bg" }],
+          children: [],
+        },
+      },
+    ],
+  };
+}
+
 const VALID_TYPES = new Set<DesignNodeType>([
   "FRAME",
   "GROUP",
@@ -1118,15 +1288,21 @@ export function normalizeDesignNode(raw: any, vars: DesignVariables, isRoot = fa
   const fills: DesignPaint[] | undefined = Array.isArray(raw?.fills)
     ? raw.fills
         .filter((f: any) => f && (f.color || f.tokenRef))
-        .map((f: any) => ({
-          type: "SOLID" as const,
-          color: typeof f.color === "string" ? f.color : vars.surface,
-          opacity: typeof f.opacity === "number" ? f.opacity : 1,
-          ...(f.tokenRef ? { tokenRef: f.tokenRef } : {}),
-        }))
+        .map((f: any) => {
+          const isGrad = f.type === "GRADIENT_LINEAR" && (f.gradientToColor || f.gradientToTokenRef);
+          return {
+            type: isGrad ? ("GRADIENT_LINEAR" as const) : ("SOLID" as const),
+            color: typeof f.color === "string" ? f.color : vars.surface,
+            opacity: typeof f.opacity === "number" ? f.opacity : 1,
+            ...(f.tokenRef ? { tokenRef: f.tokenRef } : {}),
+            ...(isGrad && typeof f.gradientToColor === "string" ? { gradientToColor: f.gradientToColor } : {}),
+            ...(isGrad && f.gradientToTokenRef ? { gradientToTokenRef: f.gradientToTokenRef } : {}),
+            ...(isGrad && typeof f.gradientAngle === "number" ? { gradientAngle: f.gradientAngle } : {}),
+          };
+        })
     : isRoot
       ? [{ type: "SOLID", color: vars.bg, tokenRef: "bg" }]
-      : type === "TEXT"
+      : type === "TEXT" || type === "VECTOR"
         ? [{ type: "SOLID", color: vars.text, tokenRef: "text" }]
         : undefined;
 
@@ -1141,6 +1317,8 @@ export function normalizeDesignNode(raw: any, vars: DesignVariables, isRoot = fa
         }))
     : undefined;
 
+  const validStrokeSides = new Set<StrokeSides>(["ALL", "TOP", "BOTTOM", "LEFT", "RIGHT"]);
+
   const node: DesignNode = {
     id,
     name,
@@ -1151,7 +1329,16 @@ export function normalizeDesignNode(raw: any, vars: DesignVariables, isRoot = fa
     y: typeof raw?.y === "number" ? raw.y : 0,
     width,
     height,
+    ...(typeof raw?.minHeight === "number" && raw.minHeight > 0 ? { minHeight: Math.round(raw.minHeight) } : {}),
     layoutMode,
+    ...(raw?.layoutWrap === "WRAP"
+      ? {
+          layoutWrap: "WRAP" as const,
+          ...(typeof raw?.counterAxisSpacing === "number"
+            ? { counterAxisSpacing: Math.max(0, Math.min(200, raw.counterAxisSpacing)) }
+            : {}),
+        }
+      : {}),
     primaryAxisAlignItems:
       raw?.primaryAxisAlignItems === "CENTER" ||
       raw?.primaryAxisAlignItems === "MAX" ||
@@ -1178,17 +1365,24 @@ export function normalizeDesignNode(raw: any, vars: DesignVariables, isRoot = fa
           ? "FIXED"
           : type === "TEXT"
             ? "HUG"
-            : "FILL",
+            : type === "VECTOR"
+              ? "FIXED"
+              : "FILL",
     layoutSizingVertical:
       raw?.layoutSizingVertical === "FILL" || raw?.layoutSizingVertical === "HUG" || raw?.layoutSizingVertical === "FIXED"
         ? raw.layoutSizingVertical
         : isRoot
-          ? "FIXED"
-          : "HUG",
+          ? "HUG"
+          : type === "VECTOR"
+            ? "FIXED"
+            : "HUG",
     clipsContent: isRoot ? true : Boolean(raw?.clipsContent),
     ...(fills ? { fills } : {}),
     ...(strokes ? { strokes } : {}),
     strokeWeight: typeof raw?.strokeWeight === "number" ? raw.strokeWeight : strokes?.length ? 1 : 0,
+    ...(validStrokeSides.has(raw?.strokeSides) && raw.strokeSides !== "ALL"
+      ? { strokeSides: raw.strokeSides as StrokeSides }
+      : {}),
     cornerRadius:
       typeof raw?.cornerRadius === "number"
         ? Math.max(0, raw.cornerRadius)
@@ -1204,7 +1398,7 @@ export function normalizeDesignNode(raw: any, vars: DesignVariables, isRoot = fa
             fontFamily: raw?.textStyle?.fontFamily || vars.fontBody,
             fontSize: Math.max(10, Math.min(96, Number(raw?.textStyle?.fontSize) || 14)),
             fontWeight: ([400, 500, 600, 700, 800].includes(Number(raw?.textStyle?.fontWeight))
-              ? Number(raw.textStyle.fontWeight)
+              ? Number(raw?.textStyle.fontWeight)
               : 400) as 400 | 500 | 600 | 700 | 800,
             lineHeight: Math.max(12, Math.min(120, Number(raw?.textStyle?.lineHeight) || 20)),
             letterSpacing: typeof raw?.textStyle?.letterSpacing === "number" ? raw.textStyle.letterSpacing : 0,
@@ -1212,10 +1406,38 @@ export function normalizeDesignNode(raw: any, vars: DesignVariables, isRoot = fa
               raw?.textStyle?.textAlign === "CENTER" || raw?.textStyle?.textAlign === "RIGHT"
                 ? raw.textStyle.textAlign
                 : "LEFT",
+            ...(raw?.textStyle?.textTransform === "UPPERCASE" ||
+            raw?.textStyle?.textTransform === "LOWERCASE" ||
+            raw?.textStyle?.textTransform === "CAPITALIZE"
+              ? { textTransform: raw.textStyle.textTransform }
+              : {}),
           },
         }
       : {}),
+    ...(raw?.layoutPositioning === "ABSOLUTE" ? { layoutPositioning: "ABSOLUTE" as const } : {}),
+    ...(raw?.individualPadding ? { individualPadding: true } : {}),
+    ...(raw?.cornerRadii && typeof raw.cornerRadii === "object"
+      ? {
+          cornerRadii: {
+            topLeft: Math.max(0, Number(raw.cornerRadii.topLeft) || 0),
+            topRight: Math.max(0, Number(raw.cornerRadii.topRight) || 0),
+            bottomRight: Math.max(0, Number(raw.cornerRadii.bottomRight) || 0),
+            bottomLeft: Math.max(0, Number(raw.cornerRadii.bottomLeft) || 0),
+          },
+        }
+      : {}),
+    ...(raw?.constraints && typeof raw.constraints === "object" ? { constraints: raw.constraints } : {}),
+    ...(raw?.blendMode ? { blendMode: raw.blendMode } : {}),
     ...(typeof raw?.componentKey === "string" ? { componentKey: raw.componentKey } : {}),
+    ...(typeof raw?.masterComponentId === "string" ? { masterComponentId: raw.masterComponentId } : {}),
+    ...(typeof raw?.componentSetId === "string" ? { componentSetId: raw.componentSetId } : {}),
+    ...(raw?.variantProperties && typeof raw.variantProperties === "object"
+      ? { variantProperties: raw.variantProperties }
+      : {}),
+    ...(raw?.variantDefinitions && typeof raw.variantDefinitions === "object"
+      ? { variantDefinitions: raw.variantDefinitions }
+      : {}),
+    ...(Array.isArray(raw?.interactions) ? { interactions: raw.interactions } : {}),
     ...(typeof raw?.svgPath === "string" ? { svgPath: raw.svgPath } : {}),
   };
 
@@ -1345,9 +1567,13 @@ export function applyVariablesToTree(
   vars: DesignVariables,
   options?: { updateRadius?: boolean; updateFonts?: boolean }
 ): DesignNode {
-  const nextFills = node.fills?.map((f) =>
-    f.tokenRef && vars[f.tokenRef] ? { ...f, color: vars[f.tokenRef] } : f
-  );
+  const nextFills = node.fills?.map((f) => ({
+    ...f,
+    ...(f.tokenRef && vars[f.tokenRef] ? { color: vars[f.tokenRef] } : {}),
+    ...(f.gradientToTokenRef && vars[f.gradientToTokenRef]
+      ? { gradientToColor: vars[f.gradientToTokenRef] }
+      : {}),
+  }));
   const nextStrokes = node.strokes?.map((s) =>
     s.tokenRef && vars[s.tokenRef] ? { ...s, color: vars[s.tokenRef] } : s
   );
@@ -1440,4 +1666,200 @@ export function moveNodeToParent(
 
   return insert(cleanedRoot);
 }
+
+export function instantiateComponentNode(master: DesignNode): DesignNode {
+  const cloned = cloneNodeWithFreshIds(master, "");
+  return {
+    ...cloned,
+    type: "INSTANCE",
+    name: `${master.name} Instance`,
+    masterComponentId: master.id,
+    ...(master.variantProperties ? { variantProperties: { ...master.variantProperties } } : {}),
+  };
+}
+
+export function detachInstanceNode(node: DesignNode): DesignNode {
+  if (node.type !== "INSTANCE") return node;
+  const next: DesignNode = {
+    ...node,
+    type: "FRAME",
+  };
+  delete next.masterComponentId;
+  return next;
+}
+
+export function syncInstancesWithMaster(node: DesignNode, master: DesignNode): DesignNode {
+  if (node.type === "INSTANCE" && node.masterComponentId === master.id) {
+    const fresh = cloneNodeWithFreshIds(master, "");
+    return {
+      ...fresh,
+      id: node.id,
+      name: node.name,
+      type: "INSTANCE",
+      masterComponentId: master.id,
+      x: node.x,
+      y: node.y,
+      interactions: node.interactions,
+      variantProperties: node.variantProperties || master.variantProperties,
+    };
+  }
+  if (!node.children || node.children.length === 0) return node;
+  let changed = false;
+  const nextChildren = node.children.map((c) => {
+    const updated = syncInstancesWithMaster(c, master);
+    if (updated !== c) changed = true;
+    return updated;
+  });
+  return changed ? { ...node, children: nextChildren } : node;
+}
+
+export function collectDocumentComponents(doc: DesignDocument): DesignNode[] {
+  const byId = new Map<string, DesignNode>();
+  if (!doc) return [];
+  for (const c of doc.components || []) {
+    if (c && c.id) byId.set(c.id, c);
+  }
+  const visit = (n: DesignNode | null | undefined) => {
+    if (!n) return;
+    if (n.type === "COMPONENT" && !byId.has(n.id)) {
+      byId.set(n.id, n);
+    }
+    if (Array.isArray(n.children)) {
+      n.children.forEach(visit);
+    }
+  };
+  if (Array.isArray(doc.pages)) {
+    doc.pages.forEach((p) => {
+      if (p && p.root) visit(p.root);
+    });
+  }
+  return Array.from(byId.values());
+}
+
+export type AlignCommand =
+  | "LEFT"
+  | "CENTER_H"
+  | "RIGHT"
+  | "TOP"
+  | "CENTER_V"
+  | "BOTTOM"
+  | "DISTRIBUTE_H"
+  | "DISTRIBUTE_V";
+
+export function alignNodesInParent(
+  root: DesignNode,
+  selectedIds: string[],
+  command: AlignCommand
+): DesignNode {
+  if (selectedIds.length === 0) return root;
+  const targetSet = new Set(selectedIds);
+
+  const transformNode = (parent: DesignNode): DesignNode => {
+    if (!parent.children || parent.children.length === 0) return parent;
+    const matching = parent.children.filter((c) => targetSet.has(c.id));
+    if (matching.length > 0) {
+      if (matching.length === 1) {
+        const child = matching[0];
+        const pw = parent.width - (parent.paddingLeft || 0) - (parent.paddingRight || 0);
+        const ph = parent.height - (parent.paddingTop || 0) - (parent.paddingBottom || 0);
+        const px = parent.layoutMode === "NONE" || child.layoutPositioning === "ABSOLUTE" ? 0 : parent.paddingLeft || 0;
+        const py = parent.layoutMode === "NONE" || child.layoutPositioning === "ABSOLUTE" ? 0 : parent.paddingTop || 0;
+        let nextX = child.x || 0;
+        let nextY = child.y || 0;
+        if (command === "LEFT") nextX = px;
+        if (command === "CENTER_H") nextX = px + Math.round((pw - child.width) / 2);
+        if (command === "RIGHT") nextX = px + Math.max(0, pw - child.width);
+        if (command === "TOP") nextY = py;
+        if (command === "CENTER_V") nextY = py + Math.round((ph - child.height) / 2);
+        if (command === "BOTTOM") nextY = py + Math.max(0, ph - child.height);
+        return {
+          ...parent,
+          children: parent.children.map((c) => (c.id === child.id ? { ...c, x: nextX, y: nextY } : c)),
+        };
+      }
+
+      const minX = Math.min(...matching.map((m) => m.x || 0));
+      const maxRight = Math.max(...matching.map((m) => (m.x || 0) + m.width));
+      const minY = Math.min(...matching.map((m) => m.y || 0));
+      const maxBottom = Math.max(...matching.map((m) => (m.y || 0) + m.height));
+      const centerX = Math.round((minX + maxRight) / 2);
+      const centerY = Math.round((minY + maxBottom) / 2);
+
+      const updates = new Map<string, Partial<DesignNode>>();
+      if (command === "DISTRIBUTE_H" && matching.length >= 3) {
+        const sorted = [...matching].sort((a, b) => (a.x || 0) - (b.x || 0));
+        const totalWidth = sorted.reduce((acc, n) => acc + n.width, 0);
+        const span = maxRight - minX;
+        const gap = Math.max(0, (span - totalWidth) / (sorted.length - 1));
+        let cursor = minX;
+        for (const item of sorted) {
+          updates.set(item.id, { x: Math.round(cursor) });
+          cursor += item.width + gap;
+        }
+      } else if (command === "DISTRIBUTE_V" && matching.length >= 3) {
+        const sorted = [...matching].sort((a, b) => (a.y || 0) - (b.y || 0));
+        const totalHeight = sorted.reduce((acc, n) => acc + n.height, 0);
+        const span = maxBottom - minY;
+        const gap = Math.max(0, (span - totalHeight) / (sorted.length - 1));
+        let cursor = minY;
+        for (const item of sorted) {
+          updates.set(item.id, { y: Math.round(cursor) });
+          cursor += item.height + gap;
+        }
+      } else {
+        for (const item of matching) {
+          if (command === "LEFT") updates.set(item.id, { x: minX });
+          if (command === "CENTER_H") updates.set(item.id, { x: Math.round(centerX - item.width / 2) });
+          if (command === "RIGHT") updates.set(item.id, { x: maxRight - item.width });
+          if (command === "TOP") updates.set(item.id, { y: minY });
+          if (command === "CENTER_V") updates.set(item.id, { y: Math.round(centerY - item.height / 2) });
+          if (command === "BOTTOM") updates.set(item.id, { y: maxBottom - item.height });
+        }
+      }
+
+      return {
+        ...parent,
+        children: parent.children.map((c) => (updates.has(c.id) ? { ...c, ...updates.get(c.id)! } : c)),
+      };
+    }
+
+    return {
+      ...parent,
+      children: parent.children.map(transformNode),
+    };
+  };
+
+  return transformNode(root);
+}
+
+export function exportW3CDesignTokens(vars: DesignVariables): string {
+  const payload = {
+    $schema: "https://tr.designtokens.org/format/",
+    $metadata: {
+      palette: vars.paletteName,
+      kit: vars.kit,
+      mode: vars.mode,
+    },
+    color: {
+      bg: { $type: "color", $value: vars.bg },
+      surface: { $type: "color", $value: vars.surface },
+      surfaceAlt: { $type: "color", $value: vars.surfaceAlt },
+      text: { $type: "color", $value: vars.text },
+      textMuted: { $type: "color", $value: vars.textMuted },
+      primary: { $type: "color", $value: vars.primary },
+      primaryText: { $type: "color", $value: vars.primaryText },
+      border: { $type: "color", $value: vars.border },
+    },
+    dimension: {
+      radiusBase: { $type: "dimension", $value: `${vars.radiusBase}px` },
+      spacingScale: { $type: "number", $value: vars.spacingScale },
+    },
+    fontFamily: {
+      display: { $type: "fontFamily", $value: vars.fontDisplay },
+      body: { $type: "fontFamily", $value: vars.fontBody },
+    },
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
 

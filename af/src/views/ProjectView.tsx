@@ -3,6 +3,7 @@ import type { ClawFile } from "../api";
 import type { ProjectSummary, ProjectTaskItem } from "../hooks/useFirestoreWorkspace";
 import { ICONS } from "../components/Icons";
 import { StatusBar, SubHeader } from "../components/CommonUI";
+import { AppPreviewCanvas } from "../components/preview/AppPreviewCanvas";
 
 interface ProjectViewProps {
   onBack: () => void;
@@ -17,6 +18,7 @@ interface ProjectViewProps {
   projectTasks: ProjectTaskItem[];
   updateProjectTaskProgress: (projectId: string, taskId: string, progress: number) => Promise<void>;
   addProjectTask: (projectId: string, title: string, status: string) => Promise<void>;
+  deleteProjectTask: (projectId: string, taskId: string) => Promise<void>;
   showAddTaskModal: boolean;
   setShowAddTaskModal: (v: boolean) => void;
   newTaskTitle: string;
@@ -43,6 +45,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   projectTasks,
   updateProjectTaskProgress,
   addProjectTask,
+  deleteProjectTask,
   showAddTaskModal,
   setShowAddTaskModal,
   newTaskTitle,
@@ -88,10 +91,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       />
 
       <div className="px-4 py-2 border-b border-gray-100">
-        <div className="grid grid-cols-2 p-0.5 bg-gray-100 rounded-lg">
+        <div className="grid grid-cols-3 p-0.5 bg-gray-100 rounded-lg">
           {[
             { label: "Tasks", value: "Chat" },
             { label: "Files", value: "Library" },
+            { label: "Live Canvas", value: "Preview" },
           ].map((t) => (
             <button
               type="button"
@@ -107,8 +111,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-        {projectTab === "Chat" ? (
+      <div className={`flex-1 ${projectTab === "Preview" ? "relative overflow-hidden flex flex-col" : "overflow-y-auto px-4 py-3 space-y-4"}`}>
+        {projectTab === "Preview" ? (
+          <div className="flex-1 w-full h-full relative">
+            <AppPreviewCanvas
+              initialUrl="/"
+              projectName={activeProject?.name || "Project View"}
+            />
+          </div>
+        ) : projectTab === "Chat" ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-[12.5px] font-semibold text-gray-900">
@@ -140,19 +151,41 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 {tasksForProject.map((t) => (
                   <div
                     key={t.id}
-                    onClick={() => updateProjectTaskProgress(t.projectId, t.id, (t.progress + 10) % 110)}
-                    className="py-3 space-y-2 cursor-pointer hover:bg-gray-50/60 transition-colors"
+                    className="py-3 space-y-2 hover:bg-gray-50/60 transition-colors"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1">
+                      <div
+                        className="min-w-0 flex-1 cursor-pointer"
+                        onClick={() => updateProjectTaskProgress(t.projectId, t.id, (t.progress + 10) % 110)}
+                      >
                         <div className="text-[13px] font-medium text-gray-900 truncate">{t.title}</div>
                         <div className="text-[11.5px] text-gray-500 truncate">{t.status}</div>
                       </div>
-                      <span className="text-[12px] font-mono tabular-nums font-medium text-gray-700 shrink-0">
-                        {t.progress}%
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className="text-[12px] font-mono tabular-nums font-medium text-gray-700 cursor-pointer"
+                          onClick={() => updateProjectTaskProgress(t.projectId, t.id, (t.progress + 10) % 110)}
+                        >
+                          {t.progress}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            await deleteProjectTask(t.projectId, t.id);
+                            notify(`Deleted task "${t.title}"`);
+                          }}
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          aria-label={`Delete task ${t.title}`}
+                        >
+                          {ICONS.close}
+                        </button>
+                      </div>
                     </div>
-                    <div className="w-full bg-gray-100 rounded-full h-1.5 overflow-hidden">
+                    <div
+                      className="w-full bg-gray-100 rounded-full h-1.5 overflow-hidden cursor-pointer"
+                      onClick={() => updateProjectTaskProgress(t.projectId, t.id, (t.progress + 10) % 110)}
+                    >
                       <div
                         className="bg-slate-900 h-full rounded-full transition-all duration-300"
                         style={{ width: `${t.progress}%` }}

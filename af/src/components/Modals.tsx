@@ -188,6 +188,8 @@ export interface SelfImprovementModalProps {
   onClose: () => void;
   job: any;
   setJob: React.Dispatch<React.SetStateAction<any>>;
+  history?: any[];
+  setHistory?: React.Dispatch<React.SetStateAction<any[]>>;
   tab: "logs" | "brainstorm" | "research" | "fixes" | "diff" | "summary";
   setTab: (tab: "logs" | "brainstorm" | "research" | "fixes" | "diff" | "summary") => void;
   brainstormRounds: number;
@@ -201,6 +203,8 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
   onClose,
   job,
   setJob,
+  history = [],
+  setHistory,
   tab,
   setTab,
   brainstormRounds,
@@ -209,6 +213,8 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
   notify,
 }) => {
   if (!open) return null;
+
+  const displayJob = job || history[0] || null;
 
   const stages = [
     { id: "research", label: "Analysis" },
@@ -219,7 +225,7 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
     { id: "completed", label: "Critic" },
   ];
   const stageOrder = stages.map((s) => s.id);
-  const currIdx = stageOrder.indexOf(job?.currentStage || "research");
+  const currIdx = stageOrder.indexOf(displayJob?.currentStage || "research");
 
   const startMission = async (promptText?: string) => {
     const res = await api.startSelfImprovementMission(brainstormRounds, promptText);
@@ -242,22 +248,22 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
             <div className="flex items-center gap-2.5">
               <h2 className="text-[16px] font-semibold text-gray-900">Self-Improvement</h2>
               <span className="text-[11px] font-mono tabular-nums text-gray-500">
-                {job?.status === "running"
-                  ? `Running (${job.progressPercent}%)`
-                  : job?.qualityGateStatus === "passed" && job?.summary?.totalOptimizations > 0
+                {displayJob?.status === "running"
+                  ? `Running (${displayJob.progressPercent}%)`
+                  : displayJob?.qualityGateStatus === "passed" && displayJob?.summary?.totalOptimizations > 0
                   ? "Patch kept"
-                  : job?.status === "done"
+                  : displayJob?.status === "done"
                   ? "Not kept"
                   : "Idle"}
               </span>
             </div>
             <p className="text-[12px] text-gray-500 mt-0.5 truncate">
-              {job?.currentMessage || "One patch verified by type-check, build, and critic."}
+              {displayJob?.currentMessage || "One patch verified by type-check, build, and critic."}
             </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {job?.status === "running" ? (
+            {displayJob?.status === "running" ? (
               <button
                 type="button"
                 onClick={async () => {
@@ -295,30 +301,55 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
             value={directRequest}
             onChange={(e) => setDirectRequest(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && directRequest.trim() && job?.status !== "running") {
+              if (e.key === "Enter" && directRequest.trim() && displayJob?.status !== "running") {
                 startMission(directRequest.trim());
               }
             }}
-            placeholder="Name the target file and desired change..."
+            placeholder="Describe the fix or target file..."
             className="flex-1 bg-white border border-gray-200 rounded-lg px-3 py-1.5 text-[12.5px] text-gray-900 outline-none focus:border-slate-900"
           />
           <button
             type="button"
             onClick={() => directRequest.trim() && startMission(directRequest.trim())}
-            disabled={!directRequest.trim() || job?.status === "running"}
+            disabled={!directRequest.trim() || displayJob?.status === "running"}
             className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:bg-gray-200 disabled:text-gray-400 text-white text-[12px] font-medium rounded-lg cursor-pointer shrink-0"
           >
             Execute
           </button>
         </div>
 
+        {/* History Run Switcher */}
+        {history.length > 0 && (
+          <div className="px-5 py-1.5 bg-white border-b border-gray-100 flex items-center gap-2 overflow-x-auto text-[11px]">
+            <span className="text-gray-400 font-medium shrink-0">Runs:</span>
+            {history.slice(0, 8).map((h: any) => {
+              const active = displayJob?.id === h.id;
+              const kept = (h.summary?.totalOptimizations || 0) > 0;
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => setJob(h)}
+                  className={`px-2 py-0.5 rounded-md border whitespace-nowrap cursor-pointer transition-colors ${
+                    active
+                      ? "bg-slate-900 text-white border-slate-900 font-medium"
+                      : "bg-gray-50 hover:bg-gray-100 text-gray-600 border-gray-200"
+                  }`}
+                >
+                  {kept ? "✓ " : ""}{(h.userPrompt || h.id).slice(0, 28)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Stage Progress Strip */}
         <div className="px-5 py-2.5 bg-white border-b border-gray-100 flex items-center justify-between gap-2 overflow-x-auto text-[11.5px] tabular-nums">
           {stages.map((stg, idx) => {
-            const finished = job?.status === "done" || job?.status === "error" || job?.status === "cancelled";
-            const passed = job?.qualityGateStatus === "passed";
+            const finished = displayJob?.status === "done" || displayJob?.status === "error" || displayJob?.status === "cancelled";
+            const passed = displayJob?.qualityGateStatus === "passed";
             const isDone = (finished || idx < currIdx) && (!finished || passed);
-            const isActive = job?.status === "running" && idx === currIdx;
+            const isActive = displayJob?.status === "running" && idx === currIdx;
             return (
               <div key={stg.id} className="flex items-center gap-1.5 shrink-0">
                 <span
@@ -340,11 +371,11 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
         <div className="flex items-center justify-between px-5 py-2 border-b border-gray-100 bg-gray-50/60 overflow-x-auto">
           <div className="flex items-center gap-1">
             {[
-              { id: "logs", label: "Log", count: job?.logs?.length },
-              { id: "brainstorm", label: "Approaches", count: job?.brainstormRounds?.length },
-              { id: "research", label: "Proposal", count: job?.researchFindings?.length },
-              { id: "fixes", label: "Checks", count: job?.verificationResults?.length },
-              { id: "diff", label: "Diff", count: job?.codeDiffs?.length },
+              { id: "logs", label: "Log", count: displayJob?.logs?.length },
+              { id: "brainstorm", label: "Approaches", count: displayJob?.brainstormRounds?.length },
+              { id: "research", label: "Proposal", count: displayJob?.researchFindings?.length },
+              { id: "fixes", label: "Checks", count: displayJob?.verificationResults?.length },
+              { id: "diff", label: "Diff", count: displayJob?.codeDiffs?.length },
               { id: "summary", label: "Result" },
             ].map((t) => (
               <button
@@ -360,8 +391,8 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
               </button>
             ))}
           </div>
-          {job?.id && (
-            <span className="text-[11px] text-gray-400 font-mono hidden sm:inline">{job.id}</span>
+          {displayJob?.id && (
+            <span className="text-[11px] text-gray-400 font-mono hidden sm:inline">{displayJob.id}</span>
           )}
         </div>
 
@@ -369,10 +400,10 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {tab === "logs" && (
             <div className="bg-slate-950 text-slate-200 p-4 rounded-xl font-mono text-[11.5px] space-y-1.5 max-h-[380px] overflow-y-auto">
-              {!job?.logs?.length ? (
+              {!displayJob?.logs?.length ? (
                 <div className="text-slate-500 py-8 text-center">No run recorded yet.</div>
               ) : (
-                job.logs.map((log: any, idx: number) => (
+                displayJob.logs.map((log: any, idx: number) => (
                   <div key={idx} className="flex items-start gap-2.5 py-1 border-b border-slate-900 last:border-0">
                     <span className="text-slate-500 shrink-0 tabular-nums">
                       {new Date(log.time).toLocaleTimeString()}
@@ -387,12 +418,12 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
 
           {tab === "brainstorm" && (
             <div className="divide-y divide-gray-100">
-              {!job?.brainstormRounds?.length ? (
+              {!displayJob?.brainstormRounds?.length ? (
                 <div className="py-10 text-center text-[12.5px] text-gray-400">
                   Candidate approaches appear after analysis completes.
                 </div>
               ) : (
-                job.brainstormRounds.map((rnd: any) => (
+                displayJob.brainstormRounds.map((rnd: any) => (
                   <div key={rnd.round} className="py-3 space-y-2.5">
                     <div className="text-[13px] font-semibold text-gray-900">
                       Round #{rnd.round} · {rnd.topic}
@@ -424,7 +455,7 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
 
           {tab === "research" && (
             <div>
-              {!job?.researchFindings?.length ? (
+              {!displayJob?.researchFindings?.length ? (
                 <div className="py-10 text-center text-[12.5px] text-gray-400">No proposal findings yet.</div>
               ) : (
                 <div className="rounded-xl border border-gray-200 overflow-x-auto">
@@ -438,7 +469,7 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {job.researchFindings.map((rf: any, idx: number) => (
+                      {displayJob.researchFindings.map((rf: any, idx: number) => (
                         <tr key={idx}>
                           <td className="py-2.5 px-3 font-medium text-gray-900">{rf.category}</td>
                           <td className="py-2.5 px-3 text-gray-700">{rf.finding}</td>
@@ -456,10 +487,10 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
           {tab === "fixes" && (
             <div className="space-y-4">
               <div className="divide-y divide-gray-100 border-t border-b border-gray-100">
-                {!job?.appliedFixes?.length ? (
+                {!displayJob?.appliedFixes?.length ? (
                   <div className="py-6 text-center text-[12.5px] text-gray-400">No patches applied yet.</div>
                 ) : (
-                  job.appliedFixes.map((fix: any, idx: number) => (
+                  displayJob.appliedFixes.map((fix: any, idx: number) => (
                     <div key={idx} className="py-2.5 space-y-1">
                       <div className="flex items-center justify-between text-[11.5px] font-mono">
                         <span className="text-gray-800">{fix.file}</span>
@@ -473,9 +504,9 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
                 )}
               </div>
 
-              {(job?.verificationResults || []).length > 0 && (
+              {(displayJob?.verificationResults || []).length > 0 && (
                 <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
-                  {job.verificationResults.map((v: any, idx: number) => (
+                  {displayJob.verificationResults.map((v: any, idx: number) => (
                     <div key={idx} className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-[12px]">
                       <div>
                         <div className="font-medium text-gray-900">{v.check}</div>
@@ -497,10 +528,10 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
 
           {tab === "diff" && (
             <div className="space-y-4">
-              {job?.criticAudit?.verdict && (
+              {displayJob?.criticAudit?.verdict && (
                 <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50 text-[12px] space-y-1">
-                  <div className="font-semibold text-gray-900">Critic verdict: {job.criticAudit.verdict}</div>
-                  {(job.criticAudit.reviewers || []).map((r: any) => (
+                  <div className="font-semibold text-gray-900">Critic verdict: {displayJob.criticAudit.verdict}</div>
+                  {(displayJob.criticAudit.reviewers || []).map((r: any) => (
                     <div key={r.model} className="text-gray-600">
                       {r.model}: {r.verdict} — {r.text}
                     </div>
@@ -508,12 +539,12 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
                 </div>
               )}
 
-              {!job?.codeDiffs?.length ? (
+              {!displayJob?.codeDiffs?.length ? (
                 <div className="py-10 text-center text-[12.5px] text-gray-400">
                   No file changes recorded for this run.
                 </div>
               ) : (
-                job.codeDiffs.map((diff: any, idx: number) => {
+                displayJob.codeDiffs.map((diff: any, idx: number) => {
                   const isRolledBack = diff.status === "rolled_back";
                   return (
                     <div key={idx} className="rounded-xl border border-gray-200 overflow-hidden">
@@ -523,11 +554,18 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
                           type="button"
                           disabled={isRolledBack}
                           onClick={async () => {
-                            const res = await api.rollbackSelfImprovementFix(job.id, diff.file);
+                            const res = await api.rollbackSelfImprovementFix(displayJob.id, diff.file);
                             if (res.success) {
                               notify(res.message || `Restored ${diff.file}`);
                               const statusRes = await api.getSelfImprovementMissionStatus();
-                              if (statusRes.activeJob) setJob(statusRes.activeJob);
+                              const updated =
+                                statusRes.activeJob?.id === displayJob.id
+                                  ? statusRes.activeJob
+                                  : statusRes.history?.find((h: any) => h.id === displayJob.id);
+                              if (updated) setJob(updated);
+                              if (setHistory && Array.isArray(statusRes.history)) {
+                                setHistory(statusRes.history);
+                              }
                             } else {
                               notify(res.message || "Rollback failed");
                             }
@@ -550,23 +588,23 @@ export const SelfImprovementModal: React.FC<SelfImprovementModalProps> = ({
 
           {tab === "summary" && (
             <div className="space-y-4">
-              <div className="text-[13px] text-gray-700">{job?.currentMessage || "No run completed yet."}</div>
+              <div className="text-[13px] text-gray-700">{displayJob?.currentMessage || "No run completed yet."}</div>
               <div className="grid grid-cols-2 sm:grid-cols-4 border border-gray-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-gray-200 tabular-nums">
                 <div className="p-3">
                   <div className="text-[11px] text-gray-500">Kept</div>
-                  <div className="text-[15px] font-semibold text-gray-900 mt-0.5">{job?.summary?.totalOptimizations ?? 0}</div>
+                  <div className="text-[15px] font-semibold text-gray-900 mt-0.5">{displayJob?.summary?.totalOptimizations ?? 0}</div>
                 </div>
                 <div className="p-3">
                   <div className="text-[11px] text-gray-500">Type-check</div>
-                  <div className="text-[13px] font-medium text-gray-900 mt-0.5">{job?.summary?.lintScore || "not run"}</div>
+                  <div className="text-[13px] font-medium text-gray-900 mt-0.5">{displayJob?.summary?.lintScore || "not run"}</div>
                 </div>
                 <div className="p-3">
                   <div className="text-[11px] text-gray-500">Build</div>
-                  <div className="text-[13px] font-medium text-gray-900 mt-0.5">{job?.summary?.buildStatus || "not run"}</div>
+                  <div className="text-[13px] font-medium text-gray-900 mt-0.5">{displayJob?.summary?.buildStatus || "not run"}</div>
                 </div>
                 <div className="p-3">
                   <div className="text-[11px] text-gray-500">Gate</div>
-                  <div className="text-[13px] font-medium text-gray-900 mt-0.5">{job?.qualityGateStatus || "not run"}</div>
+                  <div className="text-[13px] font-medium text-gray-900 mt-0.5">{displayJob?.qualityGateStatus || "not run"}</div>
                 </div>
               </div>
             </div>

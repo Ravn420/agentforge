@@ -10,8 +10,6 @@ import {
 } from "../../server_self_improvement";
 
 const activeConnectors: Record<string, boolean> = {};
-const serverPatchCount = 0;
-const serverPatches: Array<{ icon: string; title: string; version: string; n: number }> = [];
 
 export function getActiveConnectorsCount(): number {
   return Object.values(activeConnectors).filter(Boolean).length;
@@ -89,7 +87,30 @@ crewTasksConnectorsRouter.post("/api/self-improvement/cancel", (_req, res) => {
 });
 
 crewTasksConnectorsRouter.get("/api/self-improvement/patches", (_req, res) => {
-  res.json({ version: "v2.0." + serverPatchCount, patches: serverPatches, latest: null });
+  const { history } = getSelfImprovementStatus();
+  const keptJobs = history.filter(
+    (job) =>
+      job.appliedFixes?.some((f) => f.status === "verified") ||
+      (job.qualityGateStatus === "passed" && (job.summary?.totalOptimizations || 0) > 0)
+  );
+  const patches = keptJobs.map((job, idx) => {
+    const fix = job.appliedFixes?.find((f) => f.status === "verified") || job.appliedFixes?.[0];
+    const num = keptJobs.length - idx;
+    return {
+      icon: "🛠️",
+      title: fix?.description || job.userPrompt || fix?.file || "Verified optimization",
+      file: fix?.file || "",
+      version: `v2.0.${num}`,
+      n: num,
+      jobId: job.id,
+      status: fix?.status || "verified",
+    };
+  });
+  res.json({
+    version: `v2.0.${patches.length}`,
+    patches,
+    latest: patches[0] || null,
+  });
 });
 
 crewTasksConnectorsRouter.post("/api/self-improvement/rollback", (req, res) => {

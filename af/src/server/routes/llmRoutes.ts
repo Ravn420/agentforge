@@ -5,13 +5,27 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import {
   ARTIFACTS_ROOT,
+  AgentRouterError,
   RESPONSE_CACHE,
   LLM_PROVIDERS_CONFIG,
   VENICE_ACCOUNT_POOL,
   VENICE_SWAP_LOGS,
   VeniceAccount,
+  buildAgentRouterHeaders,
+  clearRuntimeProviderKey,
+  executeAgentRouterCompletion,
+  fetchAgentRouterModels,
+  fetchAgentRouterWithWafFallback,
+  getAgentRouterBaseUrls,
   getEngineMetrics,
+  hasAgentRouterKey,
+  invalidateAgentRouterModelsCache,
+  isAgentRouterWafHtml,
+  parseAgentRouterError,
   refreshVenicePool,
+  sanitizeAgentRouterApiKey,
+  setRuntimeAgentRouterBaseUrl,
+  setRuntimeProviderKey,
   setVenicePoolCache,
   rotateSessionIdentity,
   veniceBridge,
@@ -26,6 +40,7 @@ import {
   getTotalVeniceCompletions,
 } from "../llmService";
 import { setCopilotConnectedState } from "./copilotGatewayRoutes";
+import { invalidateDesignModelsCache } from "./designStudioRoutes";
 
 const execFileAsync = promisify(execFile);
 
@@ -44,6 +59,10 @@ llmRouter.post("/api/models/generate", async (req, res) => {
     });
     res.json({ success: true, text, model: m });
   } catch (err: any) {
+    const wafBlocked = err instanceof AgentRouterError ? err.wafBlocked : Boolean(err?.wafBlocked);
+    if (wafBlocked) {
+      return res.status(200).json({ success: false, wafBlocked: true, error: err.message });
+    }
     res.status(500).json({ success: false, error: err.message || "Model generation failed" });
   }
 });
@@ -100,9 +119,117 @@ llmRouter.get("/api/llm/providers", (_req, res) => {
   res.json(Object.values(LLM_PROVIDERS_CONFIG));
 });
 
+llmRouter.post("/api/llm/sync-key", (req, res) => {
+  const providerId = String(req.body?.providerId || "").trim().toLowerCase();
+  const rawApiKey = String(req.body?.apiKey || "").trim();
+  const apiKey = providerId === "agentrouter" ? sanitizeAgentRouterApiKey(rawApiKey) : rawApiKey;
+  const customBaseUrl = req.body?.customBaseUrl ? String(req.body.customBaseUrl).trim() : undefined;
+  if (!providerId || !LLM_PROVIDERS_CONFIG[providerId]) {
+    return res.status(404).json({ success: false, message: "Unknown provider." });
+  }
+  if (!apiKey) {
+    return res.status(400).json({ success: false, message: "API key is required." });
+  }
+  setRuntimeProviderKey(providerId, apiKey);
+  if (providerId === "agentrouter") {
+    if (customBaseUrl !== undefined) {
+      setRuntimeAgentRouterBaseUrl(customBaseUrl);
+    }
+    invalidateAgentRouterModelsCache();
+    invalidateDesignModelsCache();
+  }
+  return res.json({ success: true, providerId });
+});
+
+llmRouter.post("/api/llm/clear-key", (req, res) => {
+  const providerId = String(req.body?.providerId || "").trim().toLowerCase();
+  if (!providerId) {
+    return res.status(400).json({ success: false, message: "providerId is required." });
+  }
+  clearRuntimeProviderKey(providerId);
+  if (providerId === "agentrouter") {
+    invalidateAgentRouterModelsCache();
+    invalidateDesignModelsCache();
+  }
+  return res.json({ success: true, providerId });
+});
+
+llmRouter.get("/api/agentrouter/models", async (_req, res) => {
+  const configured = hasAgentRouterKey();
+  const { openaiBaseUrl, anthropicBaseUrl } = getAgentRouterBaseUrls();
+  if (!configured) {
+    return res.json({
+      configured: false,
+      baseUrl: anthropicBaseUrl,
+      openaiBaseUrl,
+      anthropicBaseUrl,
+      models: LLM_PROVIDERS_CONFIG.agentrouter.sampleModels,
+    });
+  }
+  const live = await fetchAgentRouterModels().catch(() => []);
+  const prefixed = live.map((m) => (m.startsWith("agentrouter:") ? m : `agentrouter:${m}`));
+  const merged = Array.from(new Set([...prefixed, ...LLM_PROVIDERS_CONFIG.agentrouter.sampleModels]));
+  return res.json({
+    configured: true,
+    baseUrl: anthropicBaseUrl,
+    openaiBaseUrl,
+    anthropicBaseUrl,
+    models: merged,
+  });
+});
+
+llmRouter.post("/api/agentrouter/test-model", async (req, res) => {
+  const { model, prompt, apiKey, customBaseUrl } = req.body || {};
+  const cleanModel = String(model || "agentrouter:claude-sonnet-4-5-20250929").trim();
+  const cleanPrompt =
+    String(prompt || "").trim() || "Reply concisely in one sentence confirming you are online.";
+  const cleanKey = sanitizeAgentRouterApiKey(apiKey);
+  const cleanBase = customBaseUrl ? String(customBaseUrl).trim() : undefined;
+
+  if (cleanKey) {
+    setRuntimeProviderKey("agentrouter", cleanKey);
+  }
+  if (cleanBase !== undefined && cleanBase) {
+    setRuntimeAgentRouterBaseUrl(cleanBase);
+  }
+
+  const startedAt = Date.now();
+  try {
+    const result = await executeAgentRouterCompletion({
+      model: cleanModel,
+      prompt: cleanPrompt,
+      messages: [{ role: "user", content: cleanPrompt }],
+      maxTokens: 160,
+      timeoutMs: 25000,
+      apiKey: cleanKey || undefined,
+      baseUrl: cleanBase,
+    });
+    return res.json({
+      success: true,
+      model: cleanModel,
+      modelUsed: result.modelUsed,
+      protocol: result.protocol,
+      latencyMs: result.latencyMs,
+      text: result.text,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    const wafBlocked = err instanceof AgentRouterError ? err.wafBlocked : Boolean(err?.wafBlocked);
+    const status = wafBlocked ? 200 : err instanceof AgentRouterError && err.status === 401 ? 401 : 502;
+    return res.status(status).json({
+      success: false,
+      model: cleanModel,
+      wafBlocked,
+      latencyMs: Date.now() - startedAt,
+      error: err?.message || "AgentRouter model test failed.",
+    });
+  }
+});
+
 llmRouter.post("/api/llm/test-provider", async (req, res) => {
-  const { providerId, apiKey } = req.body || {};
-  const cleanKey = String(apiKey || "").trim();
+  const { providerId, apiKey, customBaseUrl } = req.body || {};
+  const cleanKey =
+    providerId === "agentrouter" ? sanitizeAgentRouterApiKey(apiKey) : String(apiKey || "").trim();
 
   const provider = LLM_PROVIDERS_CONFIG[providerId];
   if (!provider) {
@@ -239,6 +366,394 @@ llmRouter.post("/api/llm/test-provider", async (req, res) => {
     } else if (providerId === "portkey") {
       upstreamRes = await fetchWithAbort("https://api.portkey.ai/v1/models", {
         headers: { "x-portkey-api-key": cleanKey },
+      });
+    } else if (providerId === "agentrouter") {
+      const explicitRelay = customBaseUrl !== undefined ? String(customBaseUrl).trim() : undefined;
+      if (explicitRelay) {
+        const candidateScheme = /^https?:\/\//i.test(explicitRelay)
+          ? explicitRelay
+          : /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(explicitRelay)
+            ? `http://${explicitRelay}`
+            : `https://${explicitRelay}`;
+        try {
+          const parsedUrl = new URL(candidateScheme);
+          if ((parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") || !parsedUrl.hostname) {
+            throw new Error("bad url");
+          }
+        } catch {
+          return res.status(400).json({
+            success: false,
+            providerId: "agentrouter",
+            name: "AgentRouter",
+            message: `Invalid CLI relay URL "${explicitRelay}". Enter a full URL like https://your-relay.workers.dev or http://localhost:8787.`,
+          });
+        }
+      }
+      if (explicitRelay !== undefined) {
+        setRuntimeAgentRouterBaseUrl(explicitRelay);
+      }
+      const { origin, openaiBaseUrl, anthropicBaseUrl } = getAgentRouterBaseUrls(
+        explicitRelay || undefined
+      );
+      const isCustomOrigin = origin !== "https://agentrouter.org";
+
+      const deadline = Date.now() + 15000;
+      const getProbeTimeout = () => Math.min(4500, Math.max(0, deadline - Date.now()));
+      let verifiedModels: string[] = [];
+      let lastNetworkError = "";
+      let lastApiError = "";
+      let authErrorMsg = "";
+      let sawWaf = false;
+      let sawUnauthorizedClient = false;
+      let hostUnreachable = false;
+      const unreachableEndpoints = new Set<string>();
+      const isServerNetErr = (err: any) =>
+        /ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|fetch failed|abort/i.test(
+          String(err?.cause?.code || err?.code || err?.message || "")
+        );
+      const isHostDownErr = (err: any) =>
+        /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|EAI_AGAIN/i.test(
+          String(err?.cause?.code || err?.code || err?.message || "")
+        );
+      const isOkProbePayload = (resObj: globalThis.Response, rawBody: string): boolean => {
+        if (isAgentRouterWafHtml(resObj, rawBody)) return false;
+        const trimmed = String(rawBody || "").trim();
+        const parsed = (() => {
+          try { return JSON.parse(trimmed); } catch { return null; }
+        })();
+        if (parsed) {
+          return (
+            !parsed.error &&
+            parsed.success !== false &&
+            parsed.code !== 401 &&
+            parsed.code !== 403
+          );
+        }
+        const ct = (resObj.headers.get("content-type") || "").toLowerCase();
+        return (
+          (ct.includes("text/event-stream") || trimmed.includes("data:")) &&
+          trimmed.includes("data:") &&
+          !/"error"\s*:/i.test(trimmed)
+        );
+      };
+
+      // 1. Try probing /models (${openaiBaseUrl}/models first, fallback to ${origin}/models only on 404)
+      const modelsEndpoints = Array.from(new Set([`${openaiBaseUrl}/models`, `${origin}/models`]));
+      for (let i = 0; i < modelsEndpoints.length; i++) {
+        const mUrl = modelsEndpoints[i];
+        const timeoutMs = getProbeTimeout();
+        if (timeoutMs <= 200 || hostUnreachable || unreachableEndpoints.has(mUrl)) break;
+        try {
+          const { res: modelsRes, rawBody: modelsRawBody } = await fetchAgentRouterWithWafFallback(
+            mUrl,
+            { headers: buildAgentRouterHeaders("openai", cleanKey) },
+            timeoutMs
+          );
+          if (isAgentRouterWafHtml(modelsRes, modelsRawBody)) {
+            sawWaf = true;
+            break;
+          }
+          if (!modelsRes.ok) {
+            const parsedErr = parseAgentRouterError(modelsRes, modelsRawBody);
+            if (parsedErr.isQuotaOrAuth && modelsRes.status === 401) {
+              authErrorMsg = parsedErr.message || "AgentRouter rejected the API key (401 Unauthorized).";
+              break;
+            }
+            if (parsedErr.isWafOrClientFilter) sawUnauthorizedClient = true;
+            if (modelsRes.status !== 404) {
+              lastApiError = parsedErr.message || `Relay returned HTTP ${modelsRes.status}`;
+              break;
+            }
+            continue;
+          }
+          const mData = (() => {
+            try { return JSON.parse(modelsRawBody); } catch { return null; }
+          })();
+          const rawArr = Array.isArray(mData?.data)
+            ? mData.data
+            : Array.isArray(mData?.models)
+              ? mData.models
+              : [];
+          if (mData && !mData.error && mData.success !== false && mData.code !== 401 && mData.code !== 403 && rawArr.length > 0) {
+            verifiedModels = rawArr
+              .map((m: any) => (typeof m === "string" ? m.trim() : String(m?.id || m?.name || "").trim()))
+              .filter(Boolean);
+            break;
+          } else if (mData && (mData.error || mData.success === false || mData.code === 401 || mData.code === 403)) {
+            const parsedErr = parseAgentRouterError(modelsRes, modelsRawBody);
+            if (parsedErr.isQuotaOrAuth) {
+              authErrorMsg = parsedErr.message || "AgentRouter rejected the API key (401 Unauthorized).";
+              break;
+            }
+            lastApiError = parsedErr.message || lastApiError;
+            break;
+          }
+        } catch (err: any) {
+          lastNetworkError = err?.cause?.message || err?.message || lastNetworkError || "Request timed out";
+          if (isServerNetErr(err)) unreachableEndpoints.add(mUrl);
+          if (isHostDownErr(err)) {
+            hostUnreachable = true;
+            break;
+          }
+        }
+      }
+
+      const claudeLive = verifiedModels.find((id) => id.toLowerCase().includes("claude"));
+      const nonClaudeLive =
+        verifiedModels.find((id) => !/claude|codex|gpt-5/i.test(id)) ||
+        verifiedModels.find((id) => !id.toLowerCase().includes("claude"));
+      const codexLive = verifiedModels.find((id) => /codex|gpt-5/i.test(id));
+
+      // 2. Try probing Anthropic Messages (max 3 models; fallback /messages only on 404)
+      let anthropicOk = false;
+      const anthropicCandidates = Array.from(
+        new Set(
+          [
+            claudeLive,
+            "claude-sonnet-4-5-20250929",
+            "claude-haiku-4-5-20251001",
+          ].filter((m): m is string => Boolean(m))
+        )
+      ).slice(0, 3);
+      const anthropicEndpoints = Array.from(new Set([`${anthropicBaseUrl}/v1/messages`, `${anthropicBaseUrl}/messages`]));
+
+      let anthropicAuthRejected = false;
+      for (const model of anthropicCandidates) {
+        if (anthropicOk || anthropicAuthRejected || sawWaf || hostUnreachable || getProbeTimeout() <= 200) break;
+        if (anthropicEndpoints.every((ep) => unreachableEndpoints.has(ep))) break;
+        for (const aUrl of anthropicEndpoints) {
+          const timeoutMs = getProbeTimeout();
+          if (anthropicOk || anthropicAuthRejected || sawWaf || hostUnreachable || timeoutMs <= 200 || unreachableEndpoints.has(aUrl)) break;
+          try {
+            const { res: msgRes, rawBody: msgRawBody } = await fetchAgentRouterWithWafFallback(
+              aUrl,
+              {
+                method: "POST",
+                headers: buildAgentRouterHeaders("anthropic", cleanKey),
+                body: JSON.stringify({
+                  model,
+                  max_tokens: 16,
+                  messages: [{ role: "user", content: "ping" }],
+                }),
+              },
+              timeoutMs
+            );
+            if (isAgentRouterWafHtml(msgRes, msgRawBody)) {
+              sawWaf = true;
+              break;
+            }
+            if (!msgRes.ok) {
+              const parsedErr = parseAgentRouterError(msgRes, msgRawBody);
+              if (parsedErr.isQuotaOrAuth && msgRes.status === 401) {
+                authErrorMsg = parsedErr.message || "AgentRouter rejected the API key (401 Unauthorized).";
+                anthropicAuthRejected = true;
+                break;
+              }
+              if (parsedErr.isWafOrClientFilter) sawUnauthorizedClient = true;
+              if (msgRes.status !== 404) {
+                lastApiError = parsedErr.message || `Relay returned HTTP ${msgRes.status}`;
+                break;
+              }
+              continue;
+            }
+            if (isOkProbePayload(msgRes, msgRawBody)) {
+              anthropicOk = true;
+              break;
+            } else {
+              lastApiError = parseAgentRouterError(msgRes, msgRawBody).message || lastApiError;
+            }
+          } catch (err: any) {
+            lastNetworkError = err?.cause?.message || err?.message || lastNetworkError || "Request timed out";
+            if (isServerNetErr(err)) unreachableEndpoints.add(aUrl);
+            if (isHostDownErr(err)) {
+              hostUnreachable = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // 3. Try probing OpenAI Chat Completions (max 3 models; fallback /chat/completions only on 404)
+      let openaiOk = false;
+      const openaiCandidates = Array.from(
+        new Set(
+          [nonClaudeLive, "deepseek-v3.2", "gpt-4o"].filter(
+            (m): m is string => Boolean(m)
+          )
+        )
+      ).slice(0, 3);
+      const openaiEndpoints = Array.from(new Set([`${openaiBaseUrl}/chat/completions`, `${origin}/chat/completions`]));
+
+      let openaiAuthRejected = false;
+      for (const model of openaiCandidates) {
+        if (openaiOk || anthropicOk || openaiAuthRejected || sawWaf || hostUnreachable || getProbeTimeout() <= 200) break;
+        if (openaiEndpoints.every((ep) => unreachableEndpoints.has(ep))) break;
+        for (const oUrl of openaiEndpoints) {
+          const timeoutMs = getProbeTimeout();
+          if (openaiOk || openaiAuthRejected || sawWaf || hostUnreachable || timeoutMs <= 200 || unreachableEndpoints.has(oUrl)) break;
+          try {
+            const { res: pingRes, rawBody: pingRawBody } = await fetchAgentRouterWithWafFallback(
+              oUrl,
+              {
+                method: "POST",
+                headers: buildAgentRouterHeaders("openai", cleanKey),
+                body: JSON.stringify({
+                  model,
+                  max_tokens: 16,
+                  messages: [{ role: "user", content: "ping" }],
+                }),
+              },
+              timeoutMs
+            );
+            if (isAgentRouterWafHtml(pingRes, pingRawBody)) {
+              sawWaf = true;
+              break;
+            }
+            if (!pingRes.ok) {
+              const parsedErr = parseAgentRouterError(pingRes, pingRawBody);
+              if (parsedErr.isQuotaOrAuth && pingRes.status === 401) {
+                authErrorMsg = parsedErr.message || "AgentRouter rejected the API key (401 Unauthorized).";
+                openaiAuthRejected = true;
+                break;
+              }
+              if (parsedErr.isWafOrClientFilter) sawUnauthorizedClient = true;
+              if (pingRes.status !== 404) {
+                lastApiError = parsedErr.message || `Relay returned HTTP ${pingRes.status}`;
+                break;
+              }
+              continue;
+            }
+            if (isOkProbePayload(pingRes, pingRawBody)) {
+              openaiOk = true;
+              break;
+            } else {
+              lastApiError = parseAgentRouterError(pingRes, pingRawBody).message || lastApiError;
+            }
+          } catch (err: any) {
+            lastNetworkError = err?.cause?.message || err?.message || lastNetworkError || "Request timed out";
+            if (isServerNetErr(err)) unreachableEndpoints.add(oUrl);
+            if (isHostDownErr(err)) {
+              hostUnreachable = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // 4. Try probing OpenAI Responses API (/v1/responses) for gpt-5 / codex models
+      let responsesOk = false;
+      if (!anthropicOk && !openaiOk && !sawWaf && !hostUnreachable && getProbeTimeout() > 200) {
+        const respEndpoints = Array.from(new Set([`${openaiBaseUrl}/responses`, `${origin}/responses`]));
+        const respModel = codexLive || "gpt-5";
+        for (const rUrl of respEndpoints) {
+          const timeoutMs = getProbeTimeout();
+          if (responsesOk || sawWaf || hostUnreachable || timeoutMs <= 200 || unreachableEndpoints.has(rUrl)) break;
+          try {
+            const { res: respRes, rawBody: respRawBody } = await fetchAgentRouterWithWafFallback(
+              rUrl,
+              {
+                method: "POST",
+                headers: buildAgentRouterHeaders("openai", cleanKey),
+                body: JSON.stringify({
+                  model: respModel,
+                  instructions: "Reply OK.",
+                  input: "ping",
+                  max_output_tokens: 16,
+                }),
+              },
+              timeoutMs
+            );
+            if (isAgentRouterWafHtml(respRes, respRawBody)) {
+              sawWaf = true;
+              break;
+            }
+            if (!respRes.ok) {
+              const parsedErr = parseAgentRouterError(respRes, respRawBody);
+              if (parsedErr.isQuotaOrAuth && respRes.status === 401) {
+                authErrorMsg = parsedErr.message || "AgentRouter rejected the API key (401 Unauthorized).";
+                break;
+              }
+              if (parsedErr.isWafOrClientFilter) sawUnauthorizedClient = true;
+              if (respRes.status !== 404) {
+                lastApiError = parsedErr.message || `Relay returned HTTP ${respRes.status}`;
+                break;
+              }
+              continue;
+            }
+            if (isOkProbePayload(respRes, respRawBody)) {
+              responsesOk = true;
+              break;
+            } else {
+              lastApiError = parseAgentRouterError(respRes, respRawBody).message || lastApiError;
+            }
+          } catch (err: any) {
+            lastNetworkError = err?.cause?.message || err?.message || lastNetworkError || "Request timed out";
+            if (isServerNetErr(err)) unreachableEndpoints.add(rUrl);
+            if (isHostDownErr(err)) {
+              hostUnreachable = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const anyVerified = verifiedModels.length > 0 || anthropicOk || openaiOk || responsesOk;
+
+      if (anyVerified) {
+        setRuntimeProviderKey("agentrouter", cleanKey);
+        if (explicitRelay !== undefined) setRuntimeAgentRouterBaseUrl(explicitRelay);
+        invalidateAgentRouterModelsCache();
+        invalidateDesignModelsCache();
+        const prefixed = verifiedModels.map((m) => (m.startsWith("agentrouter:") ? m : `agentrouter:${m}`));
+        const mergedModels = Array.from(new Set([...prefixed, ...provider.sampleModels]));
+        const count = mergedModels.length;
+        const activePaths: string[] = [];
+        if (anthropicOk) activePaths.push("/v1/messages");
+        if (openaiOk) activePaths.push("/v1/chat/completions");
+        if (responsesOk) activePaths.push("/v1/responses");
+        if (activePaths.length === 0 && verifiedModels.length > 0) activePaths.push("/v1/models");
+        return res.json({
+          success: true,
+          providerId: provider.id,
+          name: provider.name,
+          modelCount: count,
+          sampleModels: mergedModels,
+          liveModels: verifiedModels,
+          message: `Verified with AgentRouter (${origin}) via ${activePaths.join(" + ")}! ${count} model(s) accessible.`,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      if (sawWaf || sawUnauthorizedClient) {
+        return res.status(200).json({
+          success: false,
+          wafBlocked: sawWaf,
+          requiresCliProxy: true,
+          message:
+            lastApiError ||
+            (isCustomOrigin
+              ? `Relay '${origin}' was challenged by AgentRouter WAF/client filtering. Ensure the relay strips browser headers and sets CLI User-Agent headers.`
+              : "AgentRouter's edge WAF challenged the server request. Retrying via browser or CLI relay..."),
+        });
+      }
+
+      if (authErrorMsg) {
+        return res.status(401).json({
+          success: false,
+          message: authErrorMsg,
+        });
+      }
+
+      if (lastApiError) {
+        return res.status(502).json({
+          success: false,
+          message: lastApiError,
+        });
+      }
+
+      return res.status(502).json({
+        success: false,
+        message: `Cannot reach AgentRouter relay (${origin}): ${lastNetworkError || "Connection refused"}`,
       });
     } else if (providerId === "perplexity") {
       upstreamRes = await fetchWithAbort("https://api.perplexity.ai/chat/completions", {

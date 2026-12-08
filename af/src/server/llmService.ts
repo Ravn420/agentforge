@@ -416,6 +416,24 @@ export const LLM_PROVIDERS_CONFIG: Record<string, LlmProviderConfig> = {
     modelCount: 240,
     sampleModels: ["openai/gpt-4o", "anthropic/claude-3.5-sonnet", "deepseek/deepseek-r1", "meta-llama/llama-3.3-70b-instruct"],
   },
+  agentrouter: {
+    id: "agentrouter",
+    name: "AgentRouter",
+    icon: "🔀",
+    desc: "OpenAI: https://agentrouter.org/v1 · Anthropic: https://agentrouter.org",
+    docsUrl: "https://agentrouter.org/console/token",
+    modelCount: 12,
+    sampleModels: [
+      "agentrouter:claude-sonnet-4-5-20250929",
+      "agentrouter:claude-opus-4-5-20251101",
+      "agentrouter:claude-haiku-4-5-20251001",
+      "agentrouter:deepseek-v3.2",
+      "agentrouter:deepseek-r1",
+      "agentrouter:glm-4.6",
+      "agentrouter:gpt-5",
+      "agentrouter:gpt-4o",
+    ],
+  },
   cohere: {
     id: "cohere",
     name: "Cohere AI",
@@ -1016,6 +1034,699 @@ export async function executeAbliterationCompletion(params: {
   throw new Error("Abliteration.ai did not return a completion.");
 }
 
+// -------------------------------------------------------------------
+// Runtime Provider Key Vault & AgentRouter Dual-Protocol Gateway
+// -------------------------------------------------------------------
+const RUNTIME_PROVIDER_KEYS = new Map<string, string>();
+
+export function setRuntimeProviderKey(providerId: string, apiKey: string) {
+  const id = String(providerId || "").trim().toLowerCase();
+  const key = String(apiKey || "").trim();
+  if (!id || !key) return;
+  RUNTIME_PROVIDER_KEYS.set(id, key);
+}
+
+export function getRuntimeProviderKey(providerId: string): string {
+  return RUNTIME_PROVIDER_KEYS.get(String(providerId || "").trim().toLowerCase()) || "";
+}
+
+export function clearRuntimeProviderKey(providerId: string) {
+  const id = String(providerId || "").trim().toLowerCase();
+  RUNTIME_PROVIDER_KEYS.delete(id);
+  if (id === "agentrouter") {
+    runtimeAgentRouterBaseUrl = "";
+  }
+}
+
+let runtimeAgentRouterBaseUrl = "";
+
+export function setRuntimeAgentRouterBaseUrl(url?: string) {
+  runtimeAgentRouterBaseUrl = String(url || "").trim();
+}
+
+export function getRuntimeAgentRouterBaseUrl(): string {
+  return runtimeAgentRouterBaseUrl;
+}
+
+export function normalizeServerAgentRouterBaseUrl(rawInput?: string): string {
+  const raw = String(rawInput || "").trim();
+  if (!raw) return AGENTROUTER_DEFAULT_ANTHROPIC_BASE_URL;
+  try {
+    const withScheme = /^https?:\/\//i.test(raw)
+      ? raw
+      : /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(raw)
+        ? `http://${raw}`
+        : `https://${raw}`;
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return AGENTROUTER_DEFAULT_ANTHROPIC_BASE_URL;
+    }
+    const cleanPath = parsed.pathname
+      .replace(/\/+$/, "")
+      .replace(/\/v1\/(?:chat\/completions|completions|messages|responses|models)$/i, "")
+      .replace(/\/(?:chat\/completions|completions|messages|responses|models)$/i, "")
+      .replace(/\/v1$/i, "");
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return AGENTROUTER_DEFAULT_ANTHROPIC_BASE_URL;
+  }
+}
+
+const AGENTROUTER_MODELS_TTL_MS = 30 * 60 * 1000;
+let agentRouterModelsCache: { models: string[]; expiresAt: number } | null = null;
+
+export const AGENTROUTER_DEFAULT_OPENAI_BASE_URL = "https://agentrouter.org/v1";
+export const AGENTROUTER_DEFAULT_ANTHROPIC_BASE_URL = "https://agentrouter.org";
+
+export function getAgentRouterBaseUrl(): string {
+  const runtime = getRuntimeAgentRouterBaseUrl();
+  if (runtime) {
+    return normalizeServerAgentRouterBaseUrl(runtime);
+  }
+  const raw = (process.env.AGENTROUTER_BASE_URL || "").trim();
+  if (raw) {
+    return normalizeServerAgentRouterBaseUrl(raw);
+  }
+  return AGENTROUTER_DEFAULT_ANTHROPIC_BASE_URL;
+}
+
+export function getAgentRouterBaseUrls(customBaseUrl?: string): {
+  origin: string;
+  openaiBaseUrl: string;
+  anthropicBaseUrl: string;
+} {
+  const origin = customBaseUrl ? normalizeServerAgentRouterBaseUrl(customBaseUrl) : getAgentRouterBaseUrl();
+  return {
+    origin,
+    openaiBaseUrl: `${origin}/v1`,
+    anthropicBaseUrl: origin,
+  };
+}
+
+export function sanitizeAgentRouterApiKey(rawInput?: string): string {
+  let key = String(rawInput || "").trim();
+  if (!key) return "";
+  key = key
+    .replace(
+      /^(?:export\s+)?(?:ANTHROPIC_AUTH_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|AGENTROUTER_API_KEY|API_KEY)\s*=\s*/i,
+      ""
+    )
+    .trim();
+  if (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'")) ||
+    (key.startsWith("`") && key.endsWith("`"))
+  ) {
+    key = key.slice(1, -1).trim();
+  }
+  while (/^bearer\s+/i.test(key)) {
+    key = key.replace(/^bearer\s+/i, "").trim();
+  }
+  return key.replace(/[\r\n\t\s]+/g, "");
+}
+
+export function resolveAgentRouterApiKey(explicitKey?: string): string {
+  return (
+    sanitizeAgentRouterApiKey(explicitKey) ||
+    sanitizeAgentRouterApiKey(getRuntimeProviderKey("agentrouter")) ||
+    sanitizeAgentRouterApiKey(process.env.AGENTROUTER_API_KEY)
+  );
+}
+
+export function hasAgentRouterKey(): boolean {
+  return resolveAgentRouterApiKey().length > 0;
+}
+
+export function isAgentRouterModel(model?: string): boolean {
+  const m = String(model || "").trim().toLowerCase();
+  return m === "agentrouter" || m.startsWith("agentrouter:") || m.startsWith("agentrouter/");
+}
+
+export function resolveAgentRouterModelId(model?: string): string {
+  const raw = String(model || "").trim();
+  if (!raw || raw.toLowerCase() === "agentrouter") {
+    return "claude-sonnet-4-5-20250929";
+  }
+  const stripped = raw.replace(/^agentrouter[:/]/i, "").trim();
+  return stripped || "claude-sonnet-4-5-20250929";
+}
+
+export function isAgentRouterAnthropicModel(upstreamModel: string): boolean {
+  return upstreamModel.toLowerCase().includes("claude");
+}
+
+export function buildAgentRouterHeaders(
+  protocol: "openai" | "anthropic",
+  apiKey: string
+): Record<string, string> {
+  const customUa = (process.env.AGENTROUTER_USER_AGENT || "").trim();
+  if (protocol === "anthropic") {
+    return {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "User-Agent": customUa || "claude-cli/2.1.0 (external, cli)",
+      "x-api-key": apiKey,
+      Authorization: `Bearer ${apiKey}`,
+      "anthropic-version": "2023-06-01",
+      "x-app": "cli",
+    };
+  }
+  return {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "User-Agent": customUa || "codex_cli_rs/0.1.0",
+    originator: "codex_cli_rs",
+    Authorization: `Bearer ${apiKey}`,
+  };
+}
+
+export interface AgentRouterParsedError {
+  message: string;
+  retryable: boolean;
+  isQuotaOrAuth: boolean;
+  isWafOrClientFilter: boolean;
+}
+
+export class AgentRouterError extends Error {
+  status: number;
+  wafBlocked: boolean;
+  isQuotaOrAuth: boolean;
+
+  constructor(
+    message: string,
+    opts: { status?: number; wafBlocked?: boolean; isQuotaOrAuth?: boolean } = {}
+  ) {
+    super(message);
+    this.name = "AgentRouterError";
+    this.status = opts.status ?? 502;
+    this.wafBlocked = Boolean(opts.wafBlocked);
+    this.isQuotaOrAuth = Boolean(opts.isQuotaOrAuth);
+  }
+}
+
+export function isAgentRouterWafHtml(res: globalThis.Response, rawBody: string): boolean {
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
+  return (
+    !contentType.includes("application/json") &&
+    /<!doctype|<html|aliyun_waf|aliyunCaptcha|cloudflare|attention required/i.test(String(rawBody || ""))
+  );
+}
+
+export function parseAgentRouterError(res: globalThis.Response, rawBody: string): AgentRouterParsedError {
+  const trimmed = String(rawBody || "").trim();
+
+  if (isAgentRouterWafHtml(res, trimmed)) {
+    return {
+      message: `AgentRouter edge WAF challenged the server request (HTTP ${res.status}). Retrying via browser connection...`,
+      retryable: false,
+      isQuotaOrAuth: false,
+      isWafOrClientFilter: true,
+    };
+  }
+
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    parsed = null;
+  }
+
+  const errType = String(parsed?.type || parsed?.error?.type || "").toLowerCase();
+  const errCode = Number(parsed?.code ?? parsed?.error?.code ?? res.status);
+  const errMsg = String(parsed?.error?.message || parsed?.message || parsed?.msg || trimmed.slice(0, 220) || `HTTP ${res.status}`);
+
+  if (errType === "unauthorized_client_error" || /unauthorized client detected/i.test(errMsg)) {
+    return {
+      message: `AgentRouter rejected client signature (unauthorized_client_error): ${errMsg}`,
+      retryable: false,
+      isQuotaOrAuth: false,
+      isWafOrClientFilter: true,
+    };
+  }
+
+  if (res.status === 401 || errCode === 401 || /invalid.*token|invalid.*api.?key|incorrect api key|无效的令牌|无效令牌|令牌无效/i.test(errMsg)) {
+    const isInvalidTokenText = /无效的令牌|无效令牌|令牌无效|invalid.*token|invalid.*api.?key|incorrect api key/i.test(errMsg);
+    return {
+      message: isInvalidTokenText
+        ? `AgentRouter rejected your API token ("${errMsg}"). Your relay reached AgentRouter, and AgentRouter marked this key invalid or revoked — copy a valid sk-... token from https://agentrouter.org/console/token without extra spaces or a "Bearer " prefix.`
+        : `AgentRouter API key rejected (HTTP ${res.status}): ${errMsg}`,
+      retryable: false,
+      isQuotaOrAuth: true,
+      isWafOrClientFilter: false,
+    };
+  }
+
+  if (res.status === 402 || errCode === 402 || /budget pool quota|quota has been exhausted|insufficient quota|exceeded your current quota/i.test(errMsg)) {
+    rateLimitsEncountered++;
+    return {
+      message: `AgentRouter quota exhausted (HTTP ${res.status}): ${errMsg}`,
+      retryable: false,
+      isQuotaOrAuth: true,
+      isWafOrClientFilter: false,
+    };
+  }
+
+  if (res.status === 429) {
+    rateLimitsEncountered++;
+    return {
+      message: `AgentRouter rate limited (HTTP 429): ${errMsg}`,
+      retryable: true,
+      isQuotaOrAuth: false,
+      isWafOrClientFilter: false,
+    };
+  }
+
+  const retryable = res.status === 502 || res.status === 503 || res.status === 504 || res.status === 524;
+  return {
+    message: `AgentRouter HTTP ${res.status}: ${errMsg}`,
+    retryable,
+    isQuotaOrAuth: false,
+    isWafOrClientFilter: false,
+  };
+}
+
+export async function fetchAgentRouterWithWafFallback(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 15000
+): Promise<{ res: globalThis.Response; rawBody: string; effectiveUrl: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const mergedHeaders = new Headers(init.headers);
+    if (/ngrok/i.test(url) && !mergedHeaders.has("ngrok-skip-browser-warning")) {
+      mergedHeaders.set("ngrok-skip-browser-warning", "1");
+    }
+    if (/\.loca\.lt(?:\/|:|$)/i.test(url) && !mergedHeaders.has("bypass-tunnel-reminder")) {
+      mergedHeaders.set("bypass-tunnel-reminder", "1");
+    }
+    if (/pinggy\.(?:link|io)/i.test(url) && !mergedHeaders.has("X-Pinggy-No-Screen")) {
+      mergedHeaders.set("X-Pinggy-No-Screen", "1");
+    }
+    const res = await fetch(url, { ...init, headers: mergedHeaders, signal: controller.signal });
+    const rawBody = await res.text().catch(() => "");
+    return { res, rawBody, effectiveUrl: url };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchAgentRouterModels(explicitKey?: string, forceRefresh = false): Promise<string[]> {
+  const now = Date.now();
+  if (!forceRefresh && agentRouterModelsCache && agentRouterModelsCache.expiresAt > now) {
+    return agentRouterModelsCache.models;
+  }
+  const apiKey = resolveAgentRouterApiKey(explicitKey);
+  if (!apiKey) return [];
+
+  const { origin: relayOrigin, openaiBaseUrl } = getAgentRouterBaseUrls();
+  const modelEndpoints = Array.from(new Set([`${openaiBaseUrl}/models`, `${relayOrigin}/models`]));
+
+  const fetchEndpoint = async (endpoint: string): Promise<string[]> => {
+    const { res, rawBody } = await fetchAgentRouterWithWafFallback(
+      endpoint,
+      {
+        method: "GET",
+        headers: buildAgentRouterHeaders("openai", apiKey),
+      },
+      7000
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.includes("application/json")) throw new Error("Not JSON");
+    const data: any = JSON.parse(rawBody);
+    const models: string[] = Array.isArray(data?.data)
+      ? data.data.map((m: any) => String(m?.id || "").trim()).filter(Boolean)
+      : [];
+    if (models.length === 0) throw new Error("Empty models");
+    return models;
+  };
+
+  try {
+    const models = await Promise.any(modelEndpoints.map((ep) => fetchEndpoint(ep)));
+    if (models && models.length > 0) {
+      agentRouterModelsCache = { models, expiresAt: now + AGENTROUTER_MODELS_TTL_MS };
+      return models;
+    }
+  } catch {
+    for (const endpoint of modelEndpoints) {
+      try {
+        const models = await fetchEndpoint(endpoint);
+        if (models.length > 0) {
+          agentRouterModelsCache = { models, expiresAt: now + AGENTROUTER_MODELS_TTL_MS };
+          return models;
+        }
+      } catch {}
+    }
+  }
+  return [];
+}
+
+export function invalidateAgentRouterModelsCache() {
+  agentRouterModelsCache = null;
+}
+
+export async function executeAgentRouterCompletion(params: {
+  model: string;
+  prompt: string;
+  messages?: Array<{ role: string; content: string }>;
+  temperature?: number;
+  maxTokens?: number;
+  jsonMode?: boolean;
+  timeoutMs?: number;
+  apiKey?: string;
+  baseUrl?: string;
+}): Promise<{
+  text: string;
+  rawText: string;
+  modelUsed: string;
+  protocol: "openai" | "anthropic";
+  latencyMs: number;
+}> {
+  const startTime = Date.now();
+  const apiKey = resolveAgentRouterApiKey(params.apiKey);
+  if (!apiKey) {
+    throw new Error("AgentRouter API key is not configured. Add AGENTROUTER_API_KEY or verify your key in LLM Vault.");
+  }
+
+  const upstreamModel = resolveAgentRouterModelId(params.model);
+  let protocol: "openai" | "anthropic" = isAgentRouterAnthropicModel(upstreamModel) ? "anthropic" : "openai";
+  const { origin: relayOrigin, openaiBaseUrl, anthropicBaseUrl } = getAgentRouterBaseUrls(params.baseUrl);
+  const inputMessages =
+    Array.isArray(params.messages) && params.messages.length > 0
+      ? params.messages
+      : [{ role: "user", content: params.prompt || "Hello" }];
+
+  const cacheKey = params.jsonMode
+    ? ""
+    : `agentrouter:${relayOrigin}:${upstreamModel}:${protocol}:${JSON.stringify(inputMessages)}`;
+  if (cacheKey) {
+    const cachedText = getCachedResponse(cacheKey);
+    if (cachedText !== null) {
+      cacheHits++;
+      totalRequests++;
+      return {
+        text: cachedText,
+        rawText: cachedText,
+        modelUsed: upstreamModel,
+        protocol,
+        latencyMs: 0,
+      };
+    }
+  }
+
+  const extractSseText = (raw: string): string => {
+    if (!raw.includes("data:")) return "";
+    const parts: string[] = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payloadStr = trimmed.slice(5).trim();
+      if (!payloadStr || payloadStr === "[DONE]") continue;
+      try {
+        const evt = JSON.parse(payloadStr);
+        const delta =
+          evt?.choices?.[0]?.delta?.content ??
+          evt?.choices?.[0]?.delta?.reasoning_content ??
+          evt?.delta?.text ??
+          evt?.content_block?.text ??
+          evt?.response?.output_text ??
+          "";
+        if (typeof delta === "string" && delta) parts.push(delta);
+      } catch {}
+    }
+    return parts.join("");
+  };
+
+  totalRequests++;
+  const timeoutMs = params.timeoutMs ?? 45000;
+  let useJsonFormat = Boolean(params.jsonMode && protocol === "openai");
+  let useResponsesEndpoint = Boolean(protocol === "openai" && /codex|gpt-5/i.test(upstreamModel));
+  let useMaxCompletionTokens = false;
+  let omitTemperature = /^(?:o[134](?:-|$)|gpt-5)|codex/i.test(upstreamModel);
+  let lastError: Error | null = null;
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      let url = `${openaiBaseUrl}/chat/completions`;
+      let payload: Record<string, any>;
+
+      if (protocol === "anthropic") {
+        url = `${anthropicBaseUrl}/v1/messages`;
+        const systemParts = inputMessages
+          .filter((m) => m.role === "system" && String(m.content || "").trim())
+          .map((m) => String(m.content).trim());
+        if (params.jsonMode) {
+          systemParts.push("Respond ONLY with valid JSON.");
+        }
+        const anthropicMsgs: Array<{ role: "user" | "assistant"; content: string }> = [];
+        for (const m of inputMessages) {
+          if (m.role === "system") continue;
+          const text = String(m.content || "").trim();
+          if (!text) continue;
+          const role: "user" | "assistant" = m.role === "assistant" ? "assistant" : "user";
+          const prev = anthropicMsgs[anthropicMsgs.length - 1];
+          if (prev && prev.role === role) {
+            prev.content += `\n\n${text}`;
+          } else {
+            anthropicMsgs.push({ role, content: text });
+          }
+        }
+        if (anthropicMsgs.length === 0) {
+          anthropicMsgs.push({ role: "user", content: params.prompt || "Hello" });
+        } else if (anthropicMsgs[0].role !== "user") {
+          anthropicMsgs.unshift({ role: "user", content: "Continue." });
+        }
+        payload = {
+          model: upstreamModel,
+          max_tokens: params.maxTokens ?? 4096,
+          ...(omitTemperature ? {} : { temperature: params.temperature ?? (params.jsonMode ? 0.35 : 0.7) }),
+          ...(systemParts.length > 0 ? { system: systemParts.join("\n\n") } : {}),
+          messages: anthropicMsgs,
+        };
+      } else if (useResponsesEndpoint) {
+        url = `${openaiBaseUrl}/responses`;
+        const systemParts = inputMessages
+          .filter((m) => m.role === "system" && String(m.content || "").trim())
+          .map((m) => String(m.content).trim());
+        if (params.jsonMode) {
+          systemParts.push("Respond ONLY with valid JSON.");
+        }
+        const turns = inputMessages
+          .filter((m) => m.role !== "system" && String(m.content || "").trim())
+          .map((m) => ({
+            role: m.role === "assistant" ? "assistant" : "user",
+            content: String(m.content).trim(),
+          }));
+        payload = {
+          model: upstreamModel,
+          ...(systemParts.length > 0 ? { instructions: systemParts.join("\n\n") } : {}),
+          input:
+            turns.length === 0
+              ? "Hello"
+              : turns.length === 1 && turns[0].role === "user"
+                ? turns[0].content
+                : turns,
+          ...(omitTemperature ? {} : { temperature: params.temperature ?? (params.jsonMode ? 0.35 : 0.7) }),
+          ...(params.maxTokens && params.maxTokens >= 16 ? { max_output_tokens: params.maxTokens } : {}),
+        };
+      } else {
+        payload = {
+          model: upstreamModel,
+          messages: inputMessages,
+          ...(omitTemperature ? {} : { temperature: params.temperature ?? (params.jsonMode ? 0.35 : 0.7) }),
+          ...(params.maxTokens
+            ? useMaxCompletionTokens
+              ? { max_completion_tokens: params.maxTokens }
+              : { max_tokens: params.maxTokens }
+            : {}),
+          ...(useJsonFormat ? { response_format: { type: "json_object" } } : {}),
+        };
+      }
+
+      let { res, rawBody } = await fetchAgentRouterWithWafFallback(
+        url,
+        {
+          method: "POST",
+          headers: buildAgentRouterHeaders(protocol, apiKey),
+          body: JSON.stringify(payload),
+        },
+        timeoutMs
+      );
+
+      if (res.status === 404) {
+        if (protocol === "anthropic" && url.endsWith("/v1/messages")) {
+          const fallbackUrl = `${anthropicBaseUrl}/messages`;
+          const fb = await fetchAgentRouterWithWafFallback(
+            fallbackUrl,
+            {
+              method: "POST",
+              headers: buildAgentRouterHeaders(protocol, apiKey),
+              body: JSON.stringify(payload),
+            },
+            timeoutMs
+          );
+          if (fb.res.ok || fb.res.status !== 404) {
+            res = fb.res;
+            rawBody = fb.rawBody;
+          }
+        } else if (protocol === "openai" && url.endsWith("/v1/chat/completions")) {
+          const fallbackUrl = `${relayOrigin}/chat/completions`;
+          if (fallbackUrl !== url) {
+            const fb = await fetchAgentRouterWithWafFallback(
+              fallbackUrl,
+              {
+                method: "POST",
+                headers: buildAgentRouterHeaders(protocol, apiKey),
+                body: JSON.stringify(payload),
+              },
+              timeoutMs
+            );
+            if (fb.res.ok || fb.res.status !== 404) {
+              res = fb.res;
+              rawBody = fb.rawBody;
+            }
+          }
+        }
+      }
+
+      if (!res.ok) {
+        if (
+          protocol === "openai" &&
+          useJsonFormat &&
+          res.status === 400 &&
+          /response_format|json_object|unsupported/i.test(rawBody)
+        ) {
+          useJsonFormat = false;
+          continue;
+        }
+        if (protocol === "openai" && res.status === 400 && /max_tokens|max_completion_tokens/i.test(rawBody) && !useMaxCompletionTokens) {
+          useMaxCompletionTokens = true;
+          continue;
+        }
+        if (res.status === 400 && /temperature/i.test(rawBody) && !omitTemperature) {
+          omitTemperature = true;
+          continue;
+        }
+        const parsedErr = parseAgentRouterError(res, rawBody);
+        lastError = new AgentRouterError(parsedErr.message, {
+          status: res.status,
+          wafBlocked: parsedErr.isWafOrClientFilter,
+          isQuotaOrAuth: parsedErr.isQuotaOrAuth,
+        });
+        if (
+          protocol === "openai" &&
+          (res.status === 404 ||
+            res.status === 405 ||
+            (res.status === 400 && /responses|unsupported|not a chat model/i.test(rawBody)))
+        ) {
+          useResponsesEndpoint = !useResponsesEndpoint;
+          continue;
+        }
+        if (protocol === "anthropic" && (res.status === 404 || res.status === 405)) {
+          protocol = "openai";
+          continue;
+        }
+        if (!parsedErr.retryable || attempt >= 3) {
+          throw lastError;
+        }
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+
+      if (isAgentRouterWafHtml(res, rawBody)) {
+        throw new AgentRouterError(
+          "AgentRouter edge WAF challenged the server request. Retrying via browser connection...",
+          { status: 403, wafBlocked: true }
+        );
+      }
+
+      const data: any = (() => {
+        try {
+          return JSON.parse(rawBody);
+        } catch {
+          return null;
+        }
+      })();
+
+      let rawText = "";
+      if (data) {
+        if (data?.error) {
+          const msg = String(data.error?.message || data.error || "AgentRouter error");
+          throw new AgentRouterError(`AgentRouter error: ${msg}`, { status: res.status || 502 });
+        }
+        if (protocol === "anthropic") {
+          rawText = Array.isArray(data?.content)
+            ? data.content
+                .filter((b: any) => b?.type === "text" || typeof b?.text === "string")
+                .map((b: any) => String(b?.text || ""))
+                .join("")
+            : String(data?.completion || data?.output_text || "");
+        } else if (typeof data?.output_text === "string" && data.output_text.trim()) {
+          rawText = data.output_text;
+        } else if (Array.isArray(data?.output)) {
+          rawText = data.output
+            .flatMap((item: any) =>
+              typeof item?.text === "string"
+                ? [item.text]
+                : Array.isArray(item?.content)
+                  ? item.content.map((c: any) => String(c?.text || c?.output_text || ""))
+                  : []
+            )
+            .join("");
+        } else {
+          rawText = String(
+            data?.choices?.[0]?.message?.content ||
+              data?.choices?.[0]?.message?.reasoning_content ||
+              data?.choices?.[0]?.text ||
+              ""
+          );
+        }
+      } else {
+        rawText = extractSseText(rawBody);
+        if (!rawText.trim()) {
+          const ct = (res.headers.get("content-type") || "").toLowerCase();
+          throw new AgentRouterError(
+            `AgentRouter returned non-JSON response (${ct || "unknown"}). ${rawBody.slice(0, 120)}`,
+            { status: 502, wafBlocked: true }
+          );
+        }
+      }
+
+      if (!rawText.trim()) {
+        throw new Error(`AgentRouter model '${upstreamModel}' returned an empty completion.`);
+      }
+
+      const cleanText = polishModelReply(rawText);
+      if (cacheKey) setCachedResponse(cacheKey, cleanText);
+
+      return {
+        text: cleanText,
+        rawText,
+        modelUsed: upstreamModel,
+        protocol,
+        latencyMs: Date.now() - startTime,
+      };
+    } catch (err: any) {
+      if (err instanceof AgentRouterError) {
+        throw err;
+      }
+      const isAbort = err?.name === "AbortError";
+      lastError = isAbort
+        ? new Error(`AgentRouter request timed out after ${timeoutMs}ms`)
+        : err instanceof Error
+          ? err
+          : new Error(String(err || "AgentRouter request failed"));
+      if (attempt >= 1 || /API key|quota|WAF|unauthorized_client_error|401|403|402/i.test(lastError.message)) {
+        throw lastError;
+      }
+      await new Promise((r) => setTimeout(r, 600));
+    }
+  }
+
+  throw lastError || new Error("AgentRouter completion failed.");
+}
+
 export async function executeUniversalModelCompletion(params: {
   model: string;
   prompt: string;
@@ -1023,6 +1734,10 @@ export async function executeUniversalModelCompletion(params: {
   temperature?: number;
 }): Promise<string | null> {
   const model = params.model || "gemini-4-hydrogen";
+  if (isAgentRouterModel(model)) {
+    const res = await executeAgentRouterCompletion(params);
+    return res.text;
+  }
   if (model.startsWith("abliteration-")) {
     const res = await executeAbliterationCompletion(params);
     return res.text;

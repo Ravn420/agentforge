@@ -1,0 +1,39 @@
+{
+  "extractionTimeout": 10,
+  "extractionConcurrency": 3,
+  "maxContentLength": 50000,
+  "crawlerUserAgent": "AgentForge-Research/2.1 (+https://agentforge.ai/bot)",
+  "proxyRotation": true,
+  "defaultSearchProvider": "DuckDuckGo (Live Web)",
+  "searchDepth": "advanced",
+  "tavilyApiKey": "",
+  "braveApiKey": "",
+  "searxngBaseUrl": "https://searx.be",
+  "exaApiKey": "",
+  "googleCseApiKey": "",
+  "googleCseCx": "",
+  "defaultRounds": 3,
+  "maxTimePerSession": 300,
+  "autoStopConsensusThreshold": 0.85,
+  "temperature": 0.3,
+  "topP": 0.9,
+  "maxOutputTokens": 4096,
+  "minDomainAuthority": 45,
+  "domainAllowlist": [
+    "arxiv.org",
+    "nature.com",
+    "github.com",
+    "ieee.org",
+    "semanticscholar.org",
+    "wikipedia.org"
+  ],
+  "domainBlocklist": [
+    "pinterest.com"
+  ],
+  "dateFreshness": "any",
+  "language": "en",
+  "citationStyle": "numeric",
+  "visualReportTheme": "system",
+  "autoSaveToLibrary": true,
+  "autoSpinToRoundtable": true
+}

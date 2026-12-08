@@ -3,6 +3,11 @@ import path from "path";
 import { execFile, spawn } from "child_process";
 import { promisify } from "util";
 import { GoogleGenAI } from "@google/genai";
+import {
+  CANDIDATE_MODELS,
+  executeUniversalModelCompletion,
+  fetchWithTimeout,
+} from "./server/llmService";
 
 const execFileAsync = promisify(execFile);
 
@@ -33,8 +38,9 @@ function veniceComplete(prompt: string, purpose = "model"): Promise<{ text: stri
     let err = "";
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      reject(new Error("Venice critic timed out"));
-    }, 90000);
+      activeTrace?.calls.push({ purpose, latencyMs: Date.now() - started, ok: false });
+      reject(new Error("Venice bridge timed out"));
+    }, 60000);
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { err += d; });
     child.on("close", () => {
@@ -50,8 +56,8 @@ function veniceComplete(prompt: string, purpose = "model"): Promise<{ text: stri
           }
         } catch { /* try the previous object */ }
       }
-      reject(new Error((err || out || "Venice critic failed").slice(-400)));
       activeTrace?.calls.push({ purpose, latencyMs: Date.now() - started, ok: false });
+      reject(new Error((err || out || "Venice bridge failed").slice(-400)));
     });
     child.stdin.end(JSON.stringify({
       model: "deepseek-v4-1-flash-free",
@@ -59,6 +65,49 @@ function veniceComplete(prompt: string, purpose = "model"): Promise<{ text: stri
       messages: [{ role: "user", content: prompt }],
     }));
   });
+}
+
+async function completeSelfImproveModel(
+  prompt: string,
+  ai?: GoogleGenAI | null,
+  purpose = "model"
+): Promise<{ text: string; model: string }> {
+  const started = Date.now();
+  try {
+    return await veniceComplete(prompt, purpose);
+  } catch (veniceErr: any) {
+    if (ai) {
+      for (const modelName of CANDIDATE_MODELS) {
+        try {
+          const res = await fetchWithTimeout(
+            ai.models.generateContent({
+              model: modelName,
+              contents: prompt,
+            }),
+            35000
+          );
+          const txt = String(res?.text || "").trim();
+          if (txt) {
+            activeTrace?.calls.push({ purpose: `${purpose}:${modelName}`, latencyMs: Date.now() - started, ok: true });
+            return { text: txt, model: modelName };
+          }
+        } catch { /* try next Gemini model */ }
+      }
+    }
+    try {
+      const universal = await executeUniversalModelCompletion({
+        model: "gemini-4-hydrogen",
+        prompt,
+        temperature: 0.2,
+      });
+      if (universal && universal.trim()) {
+        activeTrace?.calls.push({ purpose: `${purpose}:fallback`, latencyMs: Date.now() - started, ok: true });
+        return { text: universal.trim(), model: "universal-fallback" };
+      }
+    } catch { /* throw original error */ }
+    activeTrace?.calls.push({ purpose: `${purpose}:failed`, latencyMs: Date.now() - started, ok: false });
+    throw veniceErr;
+  }
 }
 
 function jsonObjects(text: string): string[] {
@@ -147,7 +196,27 @@ function isInsideProject(full: string): boolean {
   return resolved === root || resolved.startsWith(root + path.sep);
 }
 
-function selectTarget(prompt: string): { rel: string; excerpt: string } | { error: string } {
+const SEARCH_STOP_WORDS = new Set([
+  "with", "this", "that", "from", "have", "need", "needs", "must", "into", "should", "make",
+  "simple", "modern", "clean", "only", "best", "show", "shows", "available", "within", "there",
+  "where", "when", "which", "about", "after", "before", "their", "would", "could", "using",
+]);
+
+function extractSearchKeywords(request: string): string[] {
+  const tokens = request.toLowerCase().split(/[^a-z0-9_-]+/).filter((w) => w.length >= 3 && !SEARCH_STOP_WORDS.has(w));
+  return Array.from(new Set(tokens)).slice(0, 14);
+}
+
+interface CandidateMatch {
+  rel: string;
+  score: number;
+  preview: string;
+}
+
+async function selectTarget(
+  prompt: string,
+  ai?: GoogleGenAI | null
+): Promise<{ rel: string; excerpt: string } | { error: string }> {
   const files = listSourceFiles(path.join(process.cwd(), "src"));
   if (files.length === 0) return { error: "No source file was available to edit." };
   const request = prompt.trim();
@@ -161,30 +230,116 @@ function selectTarget(prompt: string): { rel: string; excerpt: string } | { erro
     return excerptOf(hit, request);
   }
 
-  const words = request.toLowerCase().split(/\W+/).filter((w) => w.length > 4).slice(0, 8);
-  const hits = words.length
-    ? files.filter((file) => {
-        const body = fs.readFileSync(path.join(process.cwd(), file), "utf8").toLowerCase();
-        return words.some((w) => body.includes(w));
-      })
-    : [];
-  if (hits.length === 1) return excerptOf(hits[0], request);
-  if (hits.length > 1) return { error: "The request matches more than one file. Name the file." };
-  return { error: "No source file matched the request. Name the file." };
+  const keywords = extractSearchKeywords(request);
+  const scored: CandidateMatch[] = [];
+
+  for (const file of files) {
+    const lowerPath = file.toLowerCase();
+    let body = "";
+    try {
+      body = fs.readFileSync(path.join(process.cwd(), file), "utf8");
+    } catch {
+      continue;
+    }
+    const lowerBody = body.toLowerCase();
+    let score = 0;
+    let firstMatchPos = -1;
+
+    for (const kw of keywords) {
+      if (lowerPath.includes(kw)) score += 14;
+      const idx = lowerBody.indexOf(kw);
+      if (idx !== -1) {
+        if (firstMatchPos === -1) firstMatchPos = idx;
+        score += 3;
+        const extraHits = Math.min(5, countOf(lowerBody, kw) - 1);
+        score += extraHits * 0.5;
+      }
+    }
+
+    if (score > 0) {
+      const start = Math.max(0, firstMatchPos - 120);
+      const preview = body.slice(start, start + 360).replace(/\s+/g, " ").trim();
+      scored.push({ rel: file, score, preview });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+
+  if (scored.length === 0) {
+    // Provide top-level UI/server entry files for semantic pick instead of failing immediately
+    const fallbackFiles = files
+      .filter((f) => /^src\/(App|views\/|components\/|server\/routes\/)/.test(f))
+      .slice(0, 8);
+    if (fallbackFiles.length === 0) {
+      return { error: "No source file matched the request. Name the file." };
+    }
+    for (const f of fallbackFiles) {
+      scored.push({ rel: f, score: 1, preview: "" });
+    }
+  }
+
+  const top = scored.slice(0, 6);
+  if (top.length === 1 || (top[0].score >= 16 && top[0].score >= (top[1]?.score || 0) * 1.6)) {
+    return excerptOf(top[0].rel, request);
+  }
+
+  // Ask the model to pick the single best file from ranked candidates
+  try {
+    const pickerPrompt = [
+      "Select the single most relevant source file to modify for the user's request. Reply with ONLY one JSON object.",
+      '{"file":"src/path/to/file.tsx","searchHint":"exact keyword or symbol in that file"}',
+      `User request: ${request}`,
+      "Candidate files:",
+      ...top.map((c, idx) => `${idx + 1}. ${c.rel} (score ${c.score.toFixed(1)}): ${c.preview}`),
+    ].join("\n");
+    const pickedReply = await completeSelfImproveModel(pickerPrompt, ai, "locate");
+    const objects = jsonObjects(pickedReply.text);
+    for (let i = objects.length - 1; i >= 0; i--) {
+      try {
+        const parsed = JSON.parse(objects[i]);
+        const rawRel = String(parsed?.file || "").replace(/\\/g, "/").replace(/^\.\//, "");
+        const hit = files.find((f) => f === rawRel || f.endsWith("/" + rawRel));
+        if (hit && isAllowedRel(hit)) {
+          const hint = String(parsed?.searchHint || "").trim();
+          return excerptOf(hit, hint ? `${request} ${hint}` : request);
+        }
+      } catch { /* next */ }
+    }
+  } catch {
+    // Fall through to highest-scoring file
+  }
+
+  return excerptOf(top[0].rel, request);
 }
 
 function excerptOf(rel: string, prompt: string): { rel: string; excerpt: string } {
-  let text = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
-  if (text.length > 12000) {
-    const words = prompt.toLowerCase().split(/\W+/).filter((w) => w.length > 4);
-    let at = 0;
-    for (const w of words) {
-      const i = text.toLowerCase().indexOf(w);
-      if (i >= 0) { at = Math.max(0, i - 1500); break; }
-    }
-    text = text.slice(at, at + 12000);
+  const text = fs.readFileSync(path.join(process.cwd(), rel), "utf8").replace(/\r\n/g, "\n");
+  if (text.length <= 22000) {
+    return { rel, excerpt: text };
   }
-  return { rel, excerpt: text };
+
+  const words = extractSearchKeywords(prompt);
+  const lines = text.split("\n");
+  const windowLines = 180;
+  const stepLines = 45;
+  let bestStartLine = 0;
+  let bestScore = -1;
+
+  for (let start = 0; start < lines.length; start += stepLines) {
+    const chunk = lines.slice(start, start + windowLines).join("\n").toLowerCase();
+    let score = 0;
+    for (const w of words) {
+      if (chunk.includes(w)) score += 3 + Math.min(3, countOf(chunk, w));
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestStartLine = start;
+    }
+  }
+
+  const primaryBlock = lines.slice(bestStartLine, bestStartLine + windowLines).join("\n").slice(0, 19000);
+  const headerBlock = bestStartLine > 30 ? lines.slice(0, 35).join("\n").slice(0, 2500) + "\n// ... [section omitted] ...\n" : "";
+  return { rel, excerpt: `${headerBlock}${primaryBlock}`.slice(0, 22000) };
 }
 
 function countOf(haystack: string, needle: string): number {
@@ -480,15 +635,21 @@ export interface SelfImprovementJob {
 let activeJob: SelfImprovementJob | null = null;
 const historyJobs: SelfImprovementJob[] = [];
 
-// Load past jobs from disk on boot
+function isSafeJobId(id: string): boolean {
+  return /^si-[a-zA-Z0-9-]+$/.test(id);
+}
+
+// Load past jobs from disk on boot (only si-*.json run records, excluding memory.json and kept-*.json)
 try {
   if (fs.existsSync(DATA_DIR)) {
-    const files = fs.readdirSync(DATA_DIR).filter((f) => f.endsWith(".json"));
+    const files = fs.readdirSync(DATA_DIR).filter((f) => f.startsWith("si-") && f.endsWith(".json"));
     for (const f of files) {
       try {
         const raw = fs.readFileSync(path.join(DATA_DIR, f), "utf-8");
         const job = JSON.parse(raw);
-        historyJobs.push(job);
+        if (job && typeof job.id === "string" && isSafeJobId(job.id) && typeof job.status === "string") {
+          historyJobs.push(job);
+        }
       } catch (e) {}
     }
     historyJobs.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
@@ -496,7 +657,7 @@ try {
 } catch (e) {}
 
 export function getSelfImprovementStatus(): { activeJob: SelfImprovementJob | null; history: SelfImprovementJob[] } {
-  return { activeJob, history: historyJobs.slice(0, 10) };
+  return { activeJob, history: historyJobs.slice(0, 15) };
 }
 
 export function cancelSelfImprovement(): boolean {
@@ -517,18 +678,22 @@ export function cancelSelfImprovement(): boolean {
 }
 
 export function rollbackSelfImprovementFix(jobId: string, filePath: string): { success: boolean; message: string } {
-  const job = historyJobs.find((j) => j.id === jobId) || (activeJob?.id === jobId ? activeJob : null);
+  const cleanJobId = String(jobId || "").trim();
+  if (!isSafeJobId(cleanJobId)) return { success: false, message: "Invalid run identifier." };
+  const job = historyJobs.find((j) => j.id === cleanJobId) || (activeJob?.id === cleanJobId ? activeJob : null);
   if (!job) return { success: false, message: "That run was not found." };
 
-  const stored = path.join(DATA_DIR, `kept-${jobId}.json`);
-  if (!fs.existsSync(stored)) return { success: false, message: "The original is not stored, so the file was not changed." };
+  const stored = path.resolve(DATA_DIR, `kept-${cleanJobId}.json`);
+  if (!stored.startsWith(path.resolve(DATA_DIR) + path.sep) || !fs.existsSync(stored)) {
+    return { success: false, message: "The original is not stored, so the file was not changed." };
+  }
   let data: { full?: string; rel?: string; original?: string };
   try {
     data = JSON.parse(fs.readFileSync(stored, "utf8"));
   } catch {
     return { success: false, message: "The stored original could not be read." };
   }
-  if (!data.full || typeof data.original !== "string" || data.rel !== filePath || !isInsideProject(data.full)) {
+  if (!data.full || typeof data.original !== "string" || data.rel !== filePath || !isAllowedRel(filePath) || !isInsideProject(data.full)) {
     return { success: false, message: "The stored original does not match this file." };
   }
   fs.writeFileSync(data.full, data.original);
@@ -554,7 +719,9 @@ export function rollbackSelfImprovementFix(jobId: string, filePath: string): { s
 
 function saveJobToDisk(job: SelfImprovementJob) {
   try {
-    const filePath = path.join(DATA_DIR, `${job.id}.json`);
+    if (!isSafeJobId(job.id)) return;
+    const filePath = path.resolve(DATA_DIR, `${job.id}.json`);
+    if (!filePath.startsWith(path.resolve(DATA_DIR) + path.sep)) return;
     fs.writeFileSync(filePath, JSON.stringify(job, null, 2), "utf-8");
   } catch (err) {
     console.error("Failed saving self-improvement job to disk:", err);
@@ -636,47 +803,51 @@ function isCancelled(job: SelfImprovementJob): boolean {
   return job.status === "cancelled";
 }
 
-async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: GoogleGenAI | null, _brainstormRoundsCount = 3, userPrompt?: string) {
+async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: GoogleGenAI | null, brainstormRoundsCount = 3, userPrompt?: string) {
   activeTrace = { calls: [] };
   const startedAt = Date.now();
   job.currentStage = "research";
   job.progressPercent = 10;
   job.activeAgent = "Scout";
   job.activeAgentEmoji = "🔭";
-  job.currentMessage = "Analyzing the request against the file.";
+  job.currentMessage = "Analyzing the request against workspace files.";
 
   const request = (userPrompt || "").trim();
-  const target = selectTarget(request);
+  const target = await selectTarget(request, ai);
   let proposal: { summary: string; file: string; old: string; new: string } | null = null;
   let proposalNote = "error" in target ? target.error : "";
   let shownExcerpt = "error" in target ? "" : target.excerpt;
   let chosen: { title: string; approach: string; risk: string } | null = null;
   let analysis: { goal: string; constraints: string[]; doneWhen: string } | null = null;
   const prior = "error" in target ? "Past runs: none." : memoryBrief(target.rel, request);
+  if (!("error" in target)) {
+    job.logs.push({ time: Date.now(), stage: "research", agent: "Scout 🔭", message: `Selected target file: ${target.rel}`, type: "info" });
+  }
   if (prior.includes("Do not repeat:") || prior.includes("Kept approaches:")) {
-    job.logs.push({ time: Date.now(), stage: "research", agent: "Venice", message: "Using patterns from earlier runs.", type: "info" });
+    job.logs.push({ time: Date.now(), stage: "research", agent: "Memory", message: "Using patterns from earlier runs.", type: "info" });
   }
   job.brainstormRounds = [];
   if (!("error" in target) && job.status !== "cancelled") {
     job.currentStage = "research";
     job.progressPercent = 12;
     try {
-      const analysisReply = await veniceComplete([
+      const analysisReply = await completeSelfImproveModel([
         "Analyze the request against this file. Do not propose code. Reply with one JSON object and no other text.",
         '{"goal":"what the user wants","constraints":["what must stay true"],"doneWhen":"how to tell the change is finished"}',
         "constraints must name something already in the excerpt that the edit must not break. Do not include a score.",
         prior,
         `User request: ${request}`,
+        `File: ${target.rel}`,
         "Excerpt:",
         target.excerpt,
-      ].join("\n"), "analysis");
+      ].join("\n"), ai, "analysis");
       analysis = parseAnalysis(analysisReply.text);
-      if (!analysis) proposalNote = "Venice did not return an analysis, so no patch was written.";
+      if (!analysis) proposalNote = "Model did not return an analysis, so no patch was written.";
       else {
         job.logs.push({
           time: Date.now(),
           stage: "research",
-          agent: "Venice",
+          agent: analysisReply.model,
           message: `Analysis: ${analysis.goal}`,
           type: "info",
         });
@@ -689,10 +860,11 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
   if (analysis && !("error" in target) && job.status !== "cancelled") {
     job.currentStage = "brainstorm_1";
     job.progressPercent = 22;
-    job.currentMessage = "Asking Venice for approaches.";
+    job.currentMessage = "Generating candidate implementation approaches.";
+    const desiredCount = brainstormRoundsCount >= 6 ? 3 : 2;
     try {
-      const ideasReply = await veniceComplete([
-        "Propose two or three different ways to satisfy the analysis. Reply with one JSON object and no other text.",
+      const ideasReply = await completeSelfImproveModel([
+        `Propose ${desiredCount === 3 ? "three" : "two or three"} different ways to satisfy the analysis. Reply with one JSON object and no other text.`,
         '{"ideas":[{"title":"short name","approach":"what to change","risk":"what could go wrong"}]}',
         "Do not include a score. The approaches must be different. Do not write the code yet.",
         `Goal: ${analysis.goal}`,
@@ -703,23 +875,23 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
         `File: ${target.rel}`,
         "Excerpt:",
         target.excerpt,
-      ].join("\n"), "brainstorm");
+      ].join("\n"), ai, "brainstorm");
       const ideas = parseIdeas(ideasReply.text);
       if (ideas.length < 2) {
-        proposalNote = "Venice did not return two distinct approaches, so no patch was written.";
+        proposalNote = "Model did not return two distinct approaches, so no patch was written.";
       } else {
         job.brainstormRounds.push({
           round: 1,
           topic: "Approaches",
-          dialogue: ideas.map((idea) => ({ agent: "Venice", role: "proposer", emoji: "", text: `${idea.title}. ${idea.approach}`, kind: "idea" })),
-          ideas: ideas.map((idea) => ({ title: idea.title, desc: idea.approach, by: ["Venice"], impact: idea.risk || "risk not stated" })),
+          dialogue: ideas.map((idea) => ({ agent: ideasReply.model, role: "proposer", emoji: "", text: `${idea.title}. ${idea.approach}`, kind: "idea" })),
+          ideas: ideas.map((idea) => ({ title: idea.title, desc: idea.approach, by: [ideasReply.model], impact: idea.risk || "risk not stated" })),
         });
-        job.logs.push({ time: Date.now(), stage: "brainstorm_1", agent: "Venice", message: `Returned ${ideas.length} approaches.`, type: "brainstorm" });
+        job.logs.push({ time: Date.now(), stage: "brainstorm_1", agent: ideasReply.model, message: `Returned ${ideas.length} approaches.`, type: "brainstorm" });
         if (!isCancelled(job)) {
           job.currentStage = "brainstorm_2";
-          job.currentMessage = "Asking Venice which approach is best.";
+          job.currentMessage = "Comparing approaches to pick the safest minimal edit.";
           job.progressPercent = 34;
-          const pickReply = await veniceComplete([
+          const pickReply = await completeSelfImproveModel([
             "Choose the best approach, not the first one that would work. Reply with one JSON object and no other text.",
             '{"pick":0,"why":"why this is better than the others","compared":[{"index":1,"worse":"why this one is worse"}]}',
             "pick is the index starting at 0. compared must include every approach you did not pick. Do not include a score.",
@@ -730,22 +902,22 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
             prior,
             `User request: ${request}`,
             ...ideas.map((idea, index) => `${index}. ${idea.title}: ${idea.approach} Risk: ${idea.risk || "not stated"}`),
-          ].join("\n"), "best");
+          ].join("\n"), ai, "best");
           const pick = parsePick(pickReply.text, ideas.length);
           if (!pick) {
-            proposalNote = "Venice did not compare the approaches, so no patch was written.";
+            proposalNote = "Model did not compare the approaches, so no patch was written.";
           } else {
             chosen = ideas[pick.index];
             job.brainstormRounds.push({
               round: 2,
               topic: "Best",
               dialogue: [
-                { agent: "Venice", role: "reviewer", emoji: "", text: pick.why, kind: "pick" },
-                ...pick.compared.map((line) => ({ agent: "Venice", role: "comparison", emoji: "", text: line, kind: "reject" })),
+                { agent: pickReply.model, role: "reviewer", emoji: "", text: pick.why, kind: "pick" },
+                ...pick.compared.map((line) => ({ agent: pickReply.model, role: "comparison", emoji: "", text: line, kind: "reject" })),
               ],
-              ideas: [{ title: chosen.title, desc: chosen.approach, by: ["Venice"], impact: "best" }],
+              ideas: [{ title: chosen.title, desc: chosen.approach, by: [pickReply.model], impact: "best" }],
             });
-            job.logs.push({ time: Date.now(), stage: "brainstorm_2", agent: "Venice", message: `Best approach: "${chosen.title}". ${pick.why}`, type: "brainstorm" });
+            job.logs.push({ time: Date.now(), stage: "brainstorm_2", agent: pickReply.model, message: `Best approach: "${chosen.title}". ${pick.why}`, type: "brainstorm" });
           }
         }
       }
@@ -771,11 +943,11 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
       target.excerpt,
     ].join("\n");
     try {
-      const reply = await veniceComplete(researchPrompt, "patch");
+      const reply = await completeSelfImproveModel(researchPrompt, ai, "patch");
       proposal = parseProposal(reply.text);
-      proposalNote = proposal?.summary || "Venice replied, but not with a usable change.";
+      proposalNote = proposal?.summary || "Model replied, but not with a usable change.";
     } catch (err: any) {
-      proposalNote = `Venice did not answer: ${String(err?.message || err).slice(0, 300)}`;
+      proposalNote = `Model did not answer: ${String(err?.message || err).slice(0, 300)}`;
     }
   }
 
@@ -952,88 +1124,103 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
   }
 
   const failed = checks.filter((c) => !c.ok && !c.skipped);
-  job.currentMessage = "Checks finished. Asking the critic to review the diff.";
-  const diffText = patch
-    ? `File ${patch.rel}\n--- old\n${patch.old.slice(0, 1500)}\n+++ new\n${patch.next.slice(0, 1500)}\nKept on disk: ${patch.kept ? "yes" : "no, reverted"}`
-    : "No patch was written.";
-  const criticPrompt = [
-    "You are a critic reviewing someone else's change. Reply with one JSON object and no other text.",
-    '{"verdict":"approve","reasons":["one short reason"],"edgeCases":["one short risk"]}',
-    'verdict must be "approve" or "reject". Do not include a score.',
-    "Reject if any check failed, if no patch was written, or if the change does not do what the user asked.",
-    "If every check passed and the change matches the request, approve.",
-    userPrompt ? `User request: ${userPrompt}` : "User request: one small clarity edit that does not change behavior.",
-    chosen ? `Chosen approach: ${chosen.title}. ${chosen.approach}` : "Chosen approach: none.",
-    analysis ? `Analysis goal: ${analysis.goal}. Constraints: ${analysis.constraints.join("; ")}` : "Analysis: none.",
-    diffText,
-    ...checks.map((c) => {
-      if (c.skipped) return `- ${c.check}: not run`;
-      if (c.ok) return `- ${c.check}: passed`;
-      const line = c.details.split("\n").map((s) => s.trim()).filter(Boolean)[0] || "failed";
-      return `- ${c.check}: failed (${line.slice(0, 180)})`;
-    }),
-  ].join("\n");
-
   const reviewers: CriticReview[] = [];
-  reviewers.push(await askCritic("venice/deepseek-v4-1-flash-free", async () => (await veniceComplete(criticPrompt, "critic")).text));
-  if (ai) {
-    reviewers.push(await askCritic("gemini", async () => {
-      const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
-      let last = "Gemini returned no text.";
-      for (const model of models) {
-        try {
-          const response = await ai.models.generateContent({ model, contents: criticPrompt });
-          const text = String(response?.text || "").trim();
-          if (text) return text;
-        } catch (err: any) {
-          last = String(err?.message || err);
-          if (last.includes("429") || last.includes("RESOURCE_EXHAUSTED")) break;
-        }
-      }
-      throw new Error(last);
-    }));
-  }
+  let criticStatus: CriticAuditRecord["status"] = "not_executed";
 
-  const parsed = reviewers.filter((r) => r.verdict === "approve" || r.verdict === "reject");
-  const rejectedByModel = parsed.some((r) => r.verdict === "reject");
-  const approvedByModel = parsed.length > 0 && parsed.every((r) => r.verdict === "approve");
-  const criticRejected = rejectedByModel || (approvedByModel && failed.length > 0);
-  const criticStatus: CriticAuditRecord["status"] = parsed.length === 0
-    ? "not_executed"
-    : criticRejected ? "rejected" : "approved";
-  const edgeCases = parsed.flatMap((r) => r.text.split(" — ").filter((part) => part.startsWith("edge: ")).map((part) => part.slice(6)));
-  job.criticAudit = {
-    status: criticStatus,
-    securityScore: null,
-    edgeCasesChecked: edgeCases,
-    verdict: parsed.length === 0
-      ? "No critic returned a verdict."
-      : criticRejected && approvedByModel
-        ? "Rejected. A model approved, but a check failed, so the approval was not accepted."
-        : reviewers.map((r) => `${r.model}: ${r.verdict}`).join("; "),
-    reviewers,
-  };
-  if (patch?.kept && criticStatus === "approved" && failed.length === 0 && !isCancelled(job)) {
-    commit = true;
-    fs.writeFileSync(path.join(DATA_DIR, `kept-${job.id}.json`), JSON.stringify({ full: patch.full, rel: patch.rel, original: patch.original }));
-    if (fs.existsSync(PENDING_PATCH)) fs.unlinkSync(PENDING_PATCH);
-    job.appliedFixes = job.appliedFixes.map((f) => ({ ...f, status: "verified" as const, impact: "Checks passed and the critic approved" }));
-    job.codeDiffs = job.codeDiffs.map((d) => ({ ...d, status: "verified" as const }));
-  } else if (patch?.kept) {
-    restore();
-    job.logs.push({
-      time: Date.now(),
-      stage: "verify",
-      agent: "Probe 🧪",
-      message: isCancelled(job) ? "Cancelled. The patch was reverted." : "The patch was not approved. It was reverted.",
-      type: "verify",
+  if (patch?.kept && failed.length === 0 && !isCancelled(job)) {
+    job.currentMessage = "Checks passed. Asking the critic models to review the diff.";
+    const diffText = `File ${patch.rel}\n--- old\n${patch.old.slice(0, 1500)}\n+++ new\n${patch.next.slice(0, 1500)}\nKept on disk: yes`;
+    const criticPrompt = [
+      "You are a critic reviewing someone else's change. Reply with one JSON object and no other text.",
+      '{"verdict":"approve","reasons":["one short reason"],"edgeCases":["one short risk"]}',
+      'verdict must be "approve" or "reject". Do not include a score.',
+      "Reject if any check failed, if no patch was written, or if the change does not do what the user asked.",
+      "If every check passed and the change matches the request, approve.",
+      userPrompt ? `User request: ${userPrompt}` : "User request: one small clarity edit that does not change behavior.",
+      chosen ? `Chosen approach: ${chosen.title}. ${chosen.approach}` : "Chosen approach: none.",
+      analysis ? `Analysis goal: ${analysis.goal}. Constraints: ${analysis.constraints.join("; ")}` : "Analysis: none.",
+      diffText,
+      ...checks.map((c) => {
+        if (c.skipped) return `- ${c.check}: not run`;
+        if (c.ok) return `- ${c.check}: passed`;
+        const line = c.details.split("\n").map((s) => s.trim()).filter(Boolean)[0] || "failed";
+        return `- ${c.check}: failed (${line.slice(0, 180)})`;
+      }),
+    ].join("\n");
+
+    reviewers.push(await askCritic("venice/deepseek-v4-1-flash-free", async () => (await veniceComplete(criticPrompt, "critic")).text));
+    if (ai) {
+      reviewers.push(await askCritic("gemini", async () => {
+        let last = "Gemini returned no text.";
+        for (const model of CANDIDATE_MODELS) {
+          try {
+            const response = await ai.models.generateContent({ model, contents: criticPrompt });
+            const text = String(response?.text || "").trim();
+            if (text) return text;
+          } catch (err: any) {
+            last = String(err?.message || err);
+            if (last.includes("429") || last.includes("RESOURCE_EXHAUSTED")) break;
+          }
+        }
+        throw new Error(last);
+      }));
+    }
+
+    const parsed = reviewers.filter((r) => r.verdict === "approve" || r.verdict === "reject");
+    const rejectedByModel = parsed.some((r) => r.verdict === "reject");
+    const approvedByModel = parsed.length > 0 && parsed.every((r) => r.verdict === "approve");
+    const criticRejected = rejectedByModel || (approvedByModel && failed.length > 0);
+    criticStatus = parsed.length === 0 ? "not_executed" : criticRejected ? "rejected" : "approved";
+    const edgeCases = parsed.flatMap((r) => r.text.split(" — ").filter((part) => part.startsWith("edge: ")).map((part) => part.slice(6)));
+    job.criticAudit = {
+      status: criticStatus,
+      securityScore: null,
+      edgeCasesChecked: edgeCases,
+      verdict: parsed.length === 0
+        ? "No critic returned a verdict."
+        : criticRejected && approvedByModel
+          ? "Rejected. A model approved, but a check failed, so the approval was not accepted."
+          : reviewers.map((r) => `${r.model}: ${r.verdict}`).join("; "),
+      reviewers,
+    };
+
+    if (criticStatus === "approved" && !isCancelled(job)) {
+      commit = true;
+      fs.writeFileSync(path.join(DATA_DIR, `kept-${job.id}.json`), JSON.stringify({ full: patch.full, rel: patch.rel, original: patch.original }));
+      if (fs.existsSync(PENDING_PATCH)) fs.unlinkSync(PENDING_PATCH);
+      job.appliedFixes = job.appliedFixes.map((f) => ({ ...f, status: "verified" as const, impact: "Checks passed and the critic approved" }));
+      job.codeDiffs = job.codeDiffs.map((d) => ({ ...d, status: "verified" as const }));
+    } else {
+      restore();
+      job.logs.push({
+        time: Date.now(),
+        stage: "verify",
+        agent: "Probe 🧪",
+        message: isCancelled(job) ? "Cancelled. The patch was reverted." : "The patch was not approved by critic review. It was reverted.",
+        type: "verify",
+      });
+    }
+    checks.push({
+      check: "Critic models",
+      ok: criticStatus === "approved",
+      details: reviewers.map((r) => `${r.model} (${r.verdict}): ${r.text}`).join("\n").slice(0, 800),
+    });
+  } else {
+    if (patch?.kept) restore();
+    job.criticAudit = {
+      status: "not_executed",
+      securityScore: null,
+      edgeCasesChecked: [],
+      verdict: "Skipped critic review because no valid patch passed verification checks.",
+      reviewers: [],
+    };
+    checks.push({
+      check: "Critic models",
+      ok: false,
+      skipped: true,
+      details: "Skipped. No verified patch on disk to review.",
     });
   }
-  checks.push({
-    check: "Critic models",
-    ok: criticStatus === "approved",
-    details: reviewers.map((r) => `${r.model} (${r.verdict}): ${r.text}`).join("\n").slice(0, 800),
-  });
   const patchRow = checks.find((c) => c.check === "Patch");
   if (patchRow && patch && !patch.kept) {
     patchRow.ok = false;
