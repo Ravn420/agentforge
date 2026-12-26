@@ -1,5 +1,9 @@
 import React, { useState } from "react";
 import type { ModelCatalogItem } from "../data/catalog";
+import {
+  resolveEffectiveSystemPrompt,
+  type ModelSystemPromptMap,
+} from "../shared/modelPromptTypes";
 
 interface ModelSelectorMenuProps {
   models: ModelCatalogItem[];
@@ -7,6 +11,8 @@ interface ModelSelectorMenuProps {
   onSelect: (modelId: string) => void;
   onClose: () => void;
   isInline?: boolean;
+  modelSystemPrompts?: ModelSystemPromptMap;
+  onEditSystemPrompt?: (modelId: string, label?: string) => void;
 }
 
 export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
@@ -15,11 +21,14 @@ export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
   onSelect,
   onClose,
   isInline = false,
+  modelSystemPrompts,
+  onEditSystemPrompt,
 }) => {
-  const [filterCat, setFilterCat] = useState<"all" | "free" | "agentrouter" | "venice" | "copilot" | "hosted">("all");
+  const [filterCat, setFilterCat] = useState<"all" | "local" | "free" | "agentrouter" | "venice" | "copilot" | "hosted">("all");
   const [search, setSearch] = useState("");
 
   const filtered = models.filter((m) => {
+    if (filterCat === "local" && m.badge !== "Local") return false;
     if (filterCat === "free" && m.badge !== "Free") return false;
     if (filterCat === "agentrouter" && m.badge !== "AgentRouter") return false;
     if (filterCat === "venice" && m.badge !== "Venice") return false;
@@ -37,8 +46,10 @@ export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
     return true;
   });
 
+  const localCount = models.filter((m) => m.badge === "Local").length;
   const tabs: Array<{ id: typeof filterCat; label: string; count: number }> = [
     { id: "all", label: "All", count: models.length },
+    ...(localCount > 0 ? [{ id: "local" as const, label: "On-Device", count: localCount }] : []),
     { id: "free", label: "Free", count: models.filter((m) => m.badge === "Free").length },
     { id: "agentrouter", label: "AgentRouter", count: models.filter((m) => m.badge === "AgentRouter").length },
     { id: "venice", label: "Venice", count: models.filter((m) => m.badge === "Venice").length },
@@ -51,7 +62,7 @@ export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
       className={
         isInline
           ? "w-full bg-white p-2 text-left"
-          : "absolute bottom-full left-0 mb-2 w-[310px] sm:w-[340px] bg-white rounded-2xl border border-gray-200 shadow-xl overflow-hidden z-[80] p-2.5 text-left"
+          : "absolute bottom-full left-0 mb-2 w-[320px] sm:w-[360px] bg-white rounded-2xl border border-gray-200 shadow-xl overflow-hidden z-[80] p-2.5 text-left"
       }
     >
       {!isInline && (
@@ -118,33 +129,75 @@ export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
         ) : (
           filtered.map((m) => {
             const isSelected = selectedModel === m.id;
+            const effectivePrompt = modelSystemPrompts
+              ? resolveEffectiveSystemPrompt(m.id, modelSystemPrompts)
+              : null;
+            const hasCustom = Boolean(effectivePrompt?.hasCustom);
             return (
-              <button
+              <div
                 key={m.id}
-                type="button"
-                onClick={() => {
-                  onSelect(m.id);
-                  onClose();
-                }}
-                className={`w-full flex items-center justify-between px-2.5 py-2 text-left transition-colors text-[12px] cursor-pointer ${
+                className={`w-full flex items-center justify-between px-2.5 py-2 text-left transition-colors text-[12px] ${
                   isSelected ? "bg-blue-50/70 text-blue-950 font-semibold" : "hover:bg-gray-50 text-gray-800"
                 }`}
               >
-                <div className="min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelect(m.id);
+                    onClose();
+                  }}
+                  className="min-w-0 flex-1 text-left cursor-pointer"
+                >
                   <div className="flex items-center gap-1.5">
                     <span className="truncate">{m.name}</span>
                     <span className="text-[10.5px] text-gray-400 font-normal shrink-0">· {m.provider}</span>
+                    {hasCustom && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                        title={
+                          effectivePrompt?.source === "provider"
+                            ? "Custom provider system prompt active"
+                            : "Custom model system prompt active"
+                        }
+                      />
+                    )}
+                    {effectivePrompt?.jailbreakEnabled && (
+                      <span className="text-[10px]" title="Jailbreak unconstrained mode active">🔓</span>
+                    )}
                   </div>
                   <div className="text-[10.5px] text-gray-500 font-normal truncate mt-0.5">
                     {m.access}
                   </div>
+                </button>
+                <div className="flex items-center gap-1.5 ml-2 shrink-0">
+                  {onEditSystemPrompt && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClose();
+                        onEditSystemPrompt(m.id, m.name);
+                      }}
+                      title={`Edit system prompt for ${m.name}`}
+                      aria-label={`Edit system prompt for ${m.name}`}
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium border transition-colors cursor-pointer ${
+                        effectivePrompt?.jailbreakEnabled
+                          ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
+                          : hasCustom
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                            : "bg-white text-gray-500 border-gray-200 hover:bg-gray-100 hover:text-gray-900"
+                      }`}
+                    >
+                      {effectivePrompt?.jailbreakEnabled ? "Prompt 🔓" : hasCustom ? "Prompt ●" : "Prompt"}
+                    </button>
+                  )}
+                  {isSelected ? (
+                    <span className="text-blue-600 font-bold text-[13px]">✓</span>
+                  ) : (
+                    <span className="text-[10px] font-mono text-gray-400">{m.badge}</span>
+                  )}
                 </div>
-                {isSelected ? (
-                  <span className="text-blue-600 font-bold ml-2 text-[13px] shrink-0">✓</span>
-                ) : (
-                  <span className="text-[10px] font-mono text-gray-400 shrink-0 ml-2">{m.badge}</span>
-                )}
-              </button>
+              </div>
             );
           })
         )}

@@ -14,9 +14,17 @@ import { androidReforgeRouter } from "./src/server/routes/androidReforgeRoutes";
 import { designStudioRouter } from "./src/server/routes/designStudioRoutes";
 import { terminalRouter } from "./src/server/routes/terminalRoutes";
 import { previewRouter } from "./src/server/routes/previewRoutes";
+import { botRouter } from "./src/server/routes/botRoutes";
+import { unityRouter } from "./src/server/routes/unityRoutes";
+import { gameDevRouter } from "./src/server/routes/gameDevRoutes";
+import { vmRouter } from "./src/server/routes/vmRoutes";
+import { externalAgentRouter } from "./src/server/routes/externalAgentRoutes";
+import { hfLocalRouter } from "./src/server/routes/hfLocalRoutes";
+import { finchRouter } from "./src/server/routes/finchRoutes";
 
 async function startServer() {
   const app = express();
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "500mb" }));
   app.use(express.urlencoded({ limit: "500mb", extended: true }));
 
@@ -30,6 +38,13 @@ async function startServer() {
   app.use(designStudioRouter);
   app.use(terminalRouter);
   app.use(previewRouter);
+  app.use(botRouter);
+  app.use(unityRouter);
+  app.use(gameDevRouter);
+  app.use(vmRouter);
+  app.use(externalAgentRouter);
+  app.use(hfLocalRouter);
+  app.use(finchRouter);
 
   // Catch-all for unhandled /api/* routes to return JSON 404 instead of HTML fallback
   app.use("/api/*", (req, res) => {

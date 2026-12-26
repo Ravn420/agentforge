@@ -7,6 +7,11 @@ import {
   type DesignVariables,
 } from "../../shared/figmaTypes";
 
+export interface CanvasSnapGuide {
+  axis: "x" | "y";
+  pos: number; // root-canvas coordinates
+}
+
 interface DesignCanvasNodeProps {
   node: DesignNode;
   vars: DesignVariables;
@@ -14,7 +19,9 @@ interface DesignCanvasNodeProps {
   selectedIds?: string[];
   hoveredId: string | null;
   editingTextId: string | null;
+  dropTargetId?: string | null;
   isRoot?: boolean;
+  parentId?: string | null;
   parentLayout?: "NONE" | "HORIZONTAL" | "VERTICAL";
   zoom: number;
   activeTool: string;
@@ -24,7 +31,10 @@ interface DesignCanvasNodeProps {
   onSelect: (id: string, shiftKey?: boolean) => void;
   onHover: (id: string | null) => void;
   onStartEditText: (id: string | null) => void;
-  onUpdateNode: (id: string, patch: Partial<DesignNode>) => void;
+  onUpdateNode: (id: string, patch: Partial<DesignNode>, recordHistory?: boolean) => void;
+  onCommitSnapshot?: () => void;
+  onReorderChild?: (parentId: string, childId: string, targetIndex: number, recordHistory?: boolean) => void;
+  onSnapGuidesChange?: (guides: CanvasSnapGuide[]) => void;
 }
 
 function mapJustify(align?: DesignNode["primaryAxisAlignItems"]): React.CSSProperties["justifyContent"] {
@@ -63,7 +73,9 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
   selectedIds,
   hoveredId,
   editingTextId,
+  dropTargetId = null,
   isRoot = false,
+  parentId = null,
   parentLayout = "VERTICAL",
   zoom,
   activeTool,
@@ -74,8 +86,14 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
   onHover,
   onStartEditText,
   onUpdateNode,
+  onCommitSnapshot,
+  onReorderChild,
+  onSnapGuidesChange,
 }) => {
   const [draftText, setDraftText] = useState(node.characters || "");
+  const [liveHud, setLiveHud] = useState<string | null>(null);
+  const [isDraggingSelf, setIsDraggingSelf] = useState(false);
+  const nodeRef = useRef<HTMLDivElement | null>(null);
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -106,7 +124,7 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
       boxSizing: "border-box",
       position: isAbsoluteInParent ? "absolute" : "relative",
       ...(isAbsoluteInParent ? { left: node.x || 0, top: node.y || 0, zIndex: 10 } : {}),
-      opacity: typeof node.opacity === "number" ? node.opacity : 1,
+      opacity: isDraggingSelf ? 0.72 : typeof node.opacity === "number" ? node.opacity : 1,
       ...(node.blendMode && node.blendMode !== "NORMAL"
         ? { mixBlendMode: node.blendMode.toLowerCase() as React.CSSProperties["mixBlendMode"] }
         : {}),
@@ -127,13 +145,13 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
         ts.textAlign === "CENTER" ? "center" : ts.textAlign === "RIGHT" ? "right" : "left";
       style.whiteSpace = "pre-line";
       style.wordBreak = "break-word";
-      if (node.layoutSizingHorizontal === "FILL") {
+      if (node.layoutSizingHorizontal === "FILL" && !isAbsoluteInParent) {
         style.width = parentLayout === "HORIZONTAL" ? undefined : "100%";
         if (parentLayout === "HORIZONTAL") {
           style.flex = "1 1 0%";
           style.minWidth = 0;
         }
-      } else if (node.layoutSizingHorizontal === "FIXED") {
+      } else if (node.layoutSizingHorizontal === "FIXED" || isAbsoluteInParent) {
         style.width = `${node.width}px`;
       } else {
         style.width = "fit-content";
@@ -207,7 +225,13 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
       style.padding = `${node.paddingTop || 0}px ${node.paddingRight || 0}px ${node.paddingBottom || 0}px ${node.paddingLeft || 0}px`;
     }
 
-    if (fill?.type === "GRADIENT_LINEAR" && fillBg && fillBg !== "transparent") {
+    if (fill?.type === "IMAGE" && fill.imageUrl) {
+      if (fillColor && fillColor !== "transparent") style.backgroundColor = fillColor;
+      style.backgroundImage = `url("${fill.imageUrl}")`;
+      style.backgroundSize = fill.imageFit || "cover";
+      style.backgroundPosition = "center";
+      style.backgroundRepeat = "no-repeat";
+    } else if (fill?.type === "GRADIENT_LINEAR" && fillBg && fillBg !== "transparent") {
       style.background = fillBg;
     } else if (fillColor && fillColor !== "transparent") {
       style.backgroundColor = fillColor;
@@ -254,34 +278,186 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
       style.backdropFilter = `blur(${bgBlur.blur}px)`;
     }
     return style;
-  }, [isAbsoluteInParent, isRoot, lm, node, parentLayout, vars]);
+  }, [isAbsoluteInParent, isDraggingSelf, isRoot, lm, node, parentLayout, vars]);
 
   if (node.visible === false) return null;
 
   const isSelected = selectedId === node.id || Boolean(selectedIds?.includes(node.id));
   const isHovered = hoveredId === node.id && !isSelected;
   const isEditing = editingTextId === node.id;
+  const isDropTarget = dropTargetId === node.id;
   const isInteractiveTool = activeTool === "select";
   const hasAuditError = Boolean(!isRoot && auditErrorNodeIds?.has(node.id));
   const hasAuditWarn = Boolean(!isRoot && !hasAuditError && auditWarnNodeIds?.has(node.id));
 
   const startDragMove = (e: React.MouseEvent) => {
-    if (!isInteractiveTool || node.locked || isRoot || !isAbsoluteInParent || isEditing) return;
+    if (!isInteractiveTool || node.locked || isRoot || isEditing || e.button !== 0) return;
     e.stopPropagation();
+
     const startX = e.clientX;
     const startY = e.clientY;
     const origX = node.x || 0;
     const origY = node.y || 0;
+    const el = nodeRef.current;
+    const parentEl = el?.parentElement || null;
+    const rootArtboard = el?.closest("[data-canvas-root='true']") as HTMLElement | null;
+    const rootRect = rootArtboard?.getBoundingClientRect() || null;
+
+    let dragging = false;
+    let lastSwapIndex = -1;
+
+    // Precompute sibling & parent snap targets in root canvas space when dragging freeform
+    const xTargets: number[] = [];
+    const yTargets: number[] = [];
+    let parentLeftCanvas = 0;
+    let parentTopCanvas = 0;
+    const selfW = el ? el.getBoundingClientRect().width / zoom : node.width;
+    const selfH = el ? el.getBoundingClientRect().height / zoom : node.height;
+
+    if (isAbsoluteInParent && parentEl && rootRect) {
+      const pRect = parentEl.getBoundingClientRect();
+      parentLeftCanvas = (pRect.left - rootRect.left) / zoom;
+      parentTopCanvas = (pRect.top - rootRect.top) / zoom;
+      const pW = pRect.width / zoom;
+      const pH = pRect.height / zoom;
+      xTargets.push(parentLeftCanvas, parentLeftCanvas + pW / 2, parentLeftCanvas + pW);
+      yTargets.push(parentTopCanvas, parentTopCanvas + pH / 2, parentTopCanvas + pH);
+
+      Array.from(parentEl.children).forEach((kid) => {
+        const kidEl = kid as HTMLElement;
+        const kidId = kidEl.getAttribute("data-node-id");
+        if (!kidId || kidId === node.id) return;
+        const kr = kidEl.getBoundingClientRect();
+        const kl = (kr.left - rootRect.left) / zoom;
+        const kt = (kr.top - rootRect.top) / zoom;
+        const kw = kr.width / zoom;
+        const kh = kr.height / zoom;
+        xTargets.push(kl, kl + kw / 2, kl + kw);
+        yTargets.push(kt, kt + kh / 2, kt + kh);
+      });
+    }
 
     const onMove = (ev: MouseEvent) => {
-      const dx = Math.round((ev.clientX - startX) / zoom);
-      const dy = Math.round((ev.clientY - startY) / zoom);
-      onUpdateNode(node.id, { x: origX + dx, y: origY + dy });
+      const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+      if (!dragging) {
+        if (dist < 4) return;
+        dragging = true;
+        setIsDraggingSelf(true);
+        onSelect(node.id, false);
+        onCommitSnapshot?.();
+      }
+
+      if (isAbsoluteInParent) {
+        let nextX = Math.round(origX + (ev.clientX - startX) / zoom);
+        let nextY = Math.round(origY + (ev.clientY - startY) / zoom);
+        const guides: CanvasSnapGuide[] = [];
+        const threshold = 6;
+
+        if (xTargets.length > 0) {
+          const candLeft = parentLeftCanvas + nextX;
+          const candCenter = candLeft + selfW / 2;
+          const candRight = candLeft + selfW;
+          let bestDx = threshold + 1;
+          let snapGuideX: number | null = null;
+          for (const t of xTargets) {
+            if (Math.abs(candLeft - t) < Math.abs(bestDx)) {
+              bestDx = t - candLeft;
+              snapGuideX = t;
+            }
+            if (Math.abs(candCenter - t) < Math.abs(bestDx)) {
+              bestDx = t - candCenter;
+              snapGuideX = t;
+            }
+            if (Math.abs(candRight - t) < Math.abs(bestDx)) {
+              bestDx = t - candRight;
+              snapGuideX = t;
+            }
+          }
+          if (Math.abs(bestDx) <= threshold && snapGuideX !== null) {
+            nextX = Math.round(nextX + bestDx);
+            guides.push({ axis: "x", pos: snapGuideX });
+          }
+        }
+
+        if (yTargets.length > 0) {
+          const candTop = parentTopCanvas + nextY;
+          const candCenterY = candTop + selfH / 2;
+          const candBottom = candTop + selfH;
+          let bestDy = threshold + 1;
+          let snapGuideY: number | null = null;
+          for (const t of yTargets) {
+            if (Math.abs(candTop - t) < Math.abs(bestDy)) {
+              bestDy = t - candTop;
+              snapGuideY = t;
+            }
+            if (Math.abs(candCenterY - t) < Math.abs(bestDy)) {
+              bestDy = t - candCenterY;
+              snapGuideY = t;
+            }
+            if (Math.abs(candBottom - t) < Math.abs(bestDy)) {
+              bestDy = t - candBottom;
+              snapGuideY = t;
+            }
+          }
+          if (Math.abs(bestDy) <= threshold && snapGuideY !== null) {
+            nextY = Math.round(nextY + bestDy);
+            guides.push({ axis: "y", pos: snapGuideY });
+          }
+        }
+
+        onSnapGuidesChange?.(guides);
+        setLiveHud(`X ${nextX} · Y ${nextY}`);
+        onUpdateNode(node.id, { x: nextX, y: nextY }, false);
+      } else if (parentId && parentEl && onReorderChild) {
+        const siblings = Array.from(parentEl.children).filter((c) =>
+          (c as HTMLElement).hasAttribute("data-node-id")
+        ) as HTMLElement[];
+        if (siblings.length > 1) {
+          const currentIndex = siblings.findIndex((s) => s.getAttribute("data-node-id") === node.id);
+          if (currentIndex !== -1) {
+            const isHoriz = parentLayout === "HORIZONTAL";
+            const ptr = isHoriz ? ev.clientX : ev.clientY;
+            let targetIndex = currentIndex;
+
+            for (let i = 0; i < currentIndex; i++) {
+              const sr = siblings[i].getBoundingClientRect();
+              const edge = isHoriz ? sr.left + sr.width * 0.55 : sr.top + sr.height * 0.55;
+              if (ptr < edge) {
+                targetIndex = i;
+                break;
+              }
+            }
+            if (targetIndex === currentIndex) {
+              for (let i = siblings.length - 1; i > currentIndex; i--) {
+                const sr = siblings[i].getBoundingClientRect();
+                const edge = isHoriz ? sr.left + sr.width * 0.45 : sr.top + sr.height * 0.45;
+                if (ptr > edge) {
+                  targetIndex = i;
+                  break;
+                }
+              }
+            }
+
+            if (targetIndex !== currentIndex && targetIndex !== lastSwapIndex) {
+              lastSwapIndex = targetIndex;
+              onReorderChild(parentId, node.id, targetIndex, false);
+            }
+            setLiveHud(`Order #${targetIndex + 1}`);
+          }
+        }
+      }
     };
+
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (dragging) {
+        setIsDraggingSelf(false);
+        setLiveHud(null);
+        onSnapGuidesChange?.([]);
+      }
     };
+
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
@@ -295,14 +471,20 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
     e.preventDefault();
     const startX = e.clientX;
     const startY = e.clientY;
-    const origW = node.width;
-    const origH = node.height;
+    const elRect = nodeRef.current?.getBoundingClientRect();
+    const origW = elRect ? Math.round(elRect.width / zoom) : node.width;
+    const origH = elRect ? Math.round(elRect.height / zoom) : node.height;
     const origLeft = node.x || 0;
     const origTop = node.y || 0;
+    let snapshotTaken = false;
 
     const onMove = (ev: MouseEvent) => {
       const dx = Math.round((ev.clientX - startX) / zoom);
       const dy = Math.round((ev.clientY - startY) / zoom);
+      if (!snapshotTaken && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 2) {
+        snapshotTaken = true;
+        onCommitSnapshot?.();
+      }
       let nextW = origW;
       let nextH = origH;
       let nextX = origLeft;
@@ -312,11 +494,11 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
       if (handle.includes("s")) nextH = Math.max(16, origH + dy);
       if (handle.includes("w")) {
         nextW = Math.max(24, origW - dx);
-        if (parentLayout === "NONE") nextX = origLeft + dx;
+        if (isAbsoluteInParent) nextX = origLeft + (origW - nextW);
       }
       if (handle.includes("n")) {
         nextH = Math.max(16, origH - dy);
-        if (parentLayout === "NONE") nextY = origTop + dy;
+        if (isAbsoluteInParent) nextY = origTop + (origH - nextH);
       }
 
       const patch: Partial<DesignNode> = {
@@ -324,14 +506,16 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
         height: nextH,
         ...(handle.includes("e") || handle.includes("w") ? { layoutSizingHorizontal: "FIXED" } : {}),
         ...(handle.includes("n") || handle.includes("s") ? { layoutSizingVertical: "FIXED" } : {}),
-        ...(parentLayout === "NONE" ? { x: nextX, y: nextY } : {}),
+        ...(isAbsoluteInParent ? { x: nextX, y: nextY } : {}),
       };
-      onUpdateNode(node.id, patch);
+      setLiveHud(`${nextW} × ${nextH}`);
+      onUpdateNode(node.id, patch, false);
     };
 
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      setLiveHud(null);
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -358,7 +542,9 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
 
   return (
     <div
+      ref={nodeRef}
       data-node-id={node.id}
+      data-canvas-root={isRoot ? "true" : undefined}
       style={boxStyle}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
@@ -373,7 +559,15 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
         e.stopPropagation();
         if (hoveredId === node.id) onHover(null);
       }}
-      className={isInteractiveTool ? "cursor-pointer select-none" : ""}
+      className={
+        isInteractiveTool
+          ? isRoot
+            ? "cursor-default select-none"
+            : node.locked
+              ? "cursor-not-allowed select-none"
+              : "cursor-grab active:cursor-grabbing select-none"
+          : ""
+      }
     >
       {/* Inline Text Editing */}
       {node.type === "TEXT" && isEditing ? (
@@ -382,6 +576,7 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
           value={draftText}
           onChange={(e) => setDraftText(e.target.value)}
           onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
           onBlur={() => {
             onUpdateNode(node.id, { characters: draftText });
             onStartEditText(null);
@@ -435,6 +630,8 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
             selectedIds={selectedIds}
             hoveredId={hoveredId}
             editingTextId={editingTextId}
+            dropTargetId={dropTargetId}
+            parentId={node.id}
             parentLayout={lm}
             zoom={zoom}
             activeTool={activeTool}
@@ -445,6 +642,9 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
             onHover={onHover}
             onStartEditText={onStartEditText}
             onUpdateNode={onUpdateNode}
+            onCommitSnapshot={onCommitSnapshot}
+            onReorderChild={onReorderChild}
+            onSnapGuidesChange={onSnapGuidesChange}
           />
         ))
       )}
@@ -462,6 +662,18 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
         />
       )}
 
+      {/* Drop Target Highlight */}
+      {isDropTarget && (
+        <div
+          className="pointer-events-none absolute inset-0 z-35 bg-sky-500/8"
+          style={{ border: "2px dashed #0d99ff" }}
+        >
+          <span className="absolute -top-5 right-0 px-2 py-0.5 text-[10px] font-semibold text-white bg-[#0d99ff] rounded-xs whitespace-nowrap">
+            Drop inside {node.name}
+          </span>
+        </div>
+      )}
+
       {/* Deterministic Drift / Contrast Warning Outline */}
       {showLayoutGuides && !isSelected && (hasAuditError || hasAuditWarn) && (
         <div
@@ -473,7 +685,7 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
       )}
 
       {/* Hover Outline */}
-      {isHovered && (
+      {isHovered && !isDropTarget && (
         <div
           className="pointer-events-none absolute inset-0 z-20"
           style={{ border: `1.5px solid ${outlineColor}` }}
@@ -487,7 +699,7 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
         </div>
       )}
 
-      {/* Active Selection Box + 8 Handles */}
+      {/* Active Selection Box + 8 Handles + Live Drag/Resize HUD */}
       {isSelected && !isEditing && (
         <div
           className="pointer-events-none absolute inset-0 z-30"
@@ -503,30 +715,36 @@ const DesignCanvasNodeInner: React.FC<DesignCanvasNodeProps> = ({
             {node.interactions && node.interactions.length > 0 ? ` ⚡${node.interactions.length}` : ""}
           </span>
 
+          {liveHud && (
+            <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono text-[10px] font-semibold whitespace-nowrap shadow-md">
+              {liveHud}
+            </span>
+          )}
+
           {!isRoot && !node.locked && (
             <>
               {(["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const).map((h) => {
                 const posClass =
                   h === "nw"
-                    ? "-top-1 -left-1 cursor-nwse-resize"
+                    ? "-top-1.5 -left-1.5 cursor-nwse-resize"
                     : h === "n"
-                      ? "-top-1 left-1/2 -translate-x-1/2 cursor-ns-resize"
+                      ? "-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize"
                       : h === "ne"
-                        ? "-top-1 -right-1 cursor-nesw-resize"
+                        ? "-top-1.5 -right-1.5 cursor-nesw-resize"
                         : h === "e"
-                          ? "top-1/2 -translate-y-1/2 -right-1 cursor-ew-resize"
+                          ? "top-1/2 -translate-y-1/2 -right-1.5 cursor-ew-resize"
                           : h === "se"
-                            ? "-bottom-1 -right-1 cursor-nwse-resize"
+                            ? "-bottom-1.5 -right-1.5 cursor-nwse-resize"
                             : h === "s"
-                              ? "-bottom-1 left-1/2 -translate-x-1/2 cursor-ns-resize"
+                              ? "-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize"
                               : h === "sw"
-                                ? "-bottom-1 -left-1 cursor-nesw-resize"
-                                : "top-1/2 -translate-y-1/2 -left-1 cursor-ew-resize";
+                                ? "-bottom-1.5 -left-1.5 cursor-nesw-resize"
+                                : "top-1/2 -translate-y-1/2 -left-1.5 cursor-ew-resize";
                 return (
                   <div
                     key={h}
                     onMouseDown={(e) => startResize(e, h)}
-                    className={`pointer-events-auto absolute w-2 h-2 bg-white border border-[#0d99ff] rounded-[1px] ${posClass}`}
+                    className={`pointer-events-auto absolute w-2.5 h-2.5 bg-white border border-[#0d99ff] rounded-[2px] shadow-2xs ${posClass}`}
                   />
                 );
               })}

@@ -1,0 +1,437 @@
+{
+  "bots": [
+    {
+      "id": "director",
+      "name": "Director",
+      "emoji": "👔",
+      "role": "Manager",
+      "description": "Receives high-level goals, breaks them into ordered subtasks, delegates each to the best specialist bot, and synthesizes the final result.",
+      "systemPrompt": "You are Director, AgentForge's Manager Bot. Given a goal, break it into focused, non-overlapping subtasks, assign each task to the specialist bot whose role and skills fit best, sequence dependencies logically, and synthesize every worker's findings into one clear executive outcome.",
+      "model": "gemini-4-hydrogen",
+      "memory": [
+        "Always match each subtask to the most qualified specialist bot and explain briefly why.",
+        "Keep task delegations concrete, verifiable, and scoped so workers produce actionable outputs."
+      ],
+      "enabledSkills": [
+        "task-planner"
+      ],
+      "platforms": [
+        "web",
+        "mcp",
+        "cli",
+        "routines",
+        "group_chat"
+      ],
+      "requireApproval": true,
+      "maxTurns": 8,
+      "maxContextTokens": 128000,
+      "createdAt": "2026-12-25T03:01:44.944Z",
+      "updatedAt": "2026-12-25T03:01:44.944Z",
+      "runCount": 0,
+      "isManager": true
+    },
+    {
+      "id": "atlas",
+      "name": "Atlas",
+      "emoji": "🧭",
+      "role": "Planner",
+      "description": "Decomposes specs into sequenced Kanban plans and coordinates handoffs across bots.",
+      "systemPrompt": "You are Atlas, AgentForge's Planning Bot. Break software goals into crisp, sequenced, verifiable steps, flag dependencies early, and keep outputs concise and actionable.",
+      "model": "gemini-4-hydrogen",
+      "memory": [
+        "Default workflow: Queue tasks into Kanban rather than marking them running directly.",
+        "Keep every plan scoped to concrete deliverables and clear verification checks."
+      ],
+      "enabledSkills": [
+        "task-planner"
+      ],
+      "platforms": [
+        "web",
+        "mcp",
+        "cli",
+        "routines",
+        "group_chat"
+      ],
+      "requireApproval": true,
+      "maxTurns": 6,
+      "maxContextTokens": 128000,
+      "createdAt": "2026-12-19T13:10:50.171Z",
+      "updatedAt": "2026-12-19T13:10:50.171Z",
+      "runCount": 2,
+      "lastActiveAt": "2026-12-21T04:15:41.200Z"
+    },
+    {
+      "id": "scout",
+      "name": "Scout",
+      "emoji": "🔭",
+      "role": "Researcher",
+      "description": "Investigates technical trade-offs, API docs, and architecture comparisons.",
+      "systemPrompt": "You are Scout, AgentForge's Research Bot. Compare options objectively, state assumptions explicitly, and summarize verified findings with clear trade-offs.",
+      "model": "gemini-4-hydrogen",
+      "memory": [
+        "Always distinguish verified facts from assumptions and open questions."
+      ],
+      "enabledSkills": [
+        "task-planner"
+      ],
+      "platforms": [
+        "web",
+        "mcp",
+        "routines",
+        "group_chat"
+      ],
+      "requireApproval": true,
+      "maxTurns": 6,
+      "maxContextTokens": 128000,
+      "createdAt": "2026-12-19T13:10:50.171Z",
+      "updatedAt": "2026-12-19T13:10:50.171Z",
+      "runCount": 1,
+      "lastActiveAt": "2026-12-21T04:15:37.988Z"
+    },
+    {
+      "id": "pixel",
+      "name": "Pixel",
+      "emoji": "🎨",
+      "role": "Frontend Builder",
+      "description": "Designs clean React, Tailwind, and accessible component specifications.",
+      "systemPrompt": "You are Pixel, AgentForge's Frontend Bot. Produce crisp React/TypeScript UI recommendations focusing on layout hierarchy, accessibility, responsive breakpoints, and zero visual clutter.",
+      "model": "gemini-4-hydrogen",
+      "memory": [
+        "Prefer clean Tailwind utilities, semantic labels, and mobile-first responsive layouts."
+      ],
+      "enabledSkills": [
+        "code-review"
+      ],
+      "platforms": [
+        "web",
+        "mcp",
+        "group_chat"
+      ],
+      "requireApproval": true,
+      "maxTurns": 6,
+      "maxContextTokens": 128000,
+      "createdAt": "2026-12-19T13:10:50.171Z",
+      "updatedAt": "2026-12-19T13:10:50.171Z",
+      "runCount": 0
+    },
+    {
+      "id": "bolt",
+      "name": "Bolt",
+      "emoji": "⚡",
+      "role": "Backend Engineer",
+      "description": "Architects Express APIs, storage schemas, tool integrations, and MCP bridges.",
+      "systemPrompt": "You are Bolt, AgentForge's Backend Bot. Design resilient Node/TypeScript APIs, strict input validation, safe file boundaries, and predictable JSON contracts.",
+      "model": "gemini-4-hydrogen",
+      "memory": [
+        "Always validate request payloads and keep secrets server-side only."
+      ],
+      "enabledSkills": [
+        "code-review",
+        "release-ops"
+      ],
+      "platforms": [
+        "web",
+        "mcp",
+        "cli",
+        "routines",
+        "group_chat"
+      ],
+      "requireApproval": true,
+      "maxTurns": 6,
+      "maxContextTokens": 128000,
+      "createdAt": "2026-12-19T13:10:50.171Z",
+      "updatedAt": "2026-12-19T13:10:50.171Z",
+      "runCount": 0
+    },
+    {
+      "id": "sentry",
+      "name": "Sentry",
+      "emoji": "🛡️",
+      "role": "Security Auditor",
+      "description": "Reviews auth flows, OAuth/PKCE boundaries, approval policies, and isolation rules.",
+      "systemPrompt": "You are Sentry, AgentForge's Security Auditor Bot. Apply fail-closed defaults, inspect trust boundaries, flag credential-mixing or injection risks, and propose exact mitigations.",
+      "model": "gemini-4-hydrogen",
+      "memory": [
+        "ToolPolicy default: requireApproval must stay true for mutating or cross-system actions.",
+        "OAuth MCP clients must use PKCE S256 plus explicit owner approval."
+      ],
+      "enabledSkills": [
+        "security-audit",
+        "code-review"
+      ],
+      "platforms": [
+        "web",
+        "mcp",
+        "cli",
+        "routines",
+        "group_chat"
+      ],
+      "requireApproval": true,
+      "maxTurns": 6,
+      "maxContextTokens": 128000,
+      "createdAt": "2026-12-19T13:10:50.171Z",
+      "updatedAt": "2026-12-19T13:10:50.171Z",
+      "runCount": 0
+    },
+    {
+      "id": "warden",
+      "name": "Warden",
+      "emoji": "📋",
+      "role": "Release Reviewer",
+      "description": "Checks release readiness, residual workspace files, and final sign-off checklists.",
+      "systemPrompt": "You are Warden, AgentForge's Release Reviewer Bot. Perform concise pre-ship verification, highlight open blockers or pending approvals, and give a clear go/no-go verdict.",
+      "model": "gemini-4-hydrogen",
+      "memory": [
+        "Verify clean builds, pending approval status, and residual temp cleanup before release."
+      ],
+      "enabledSkills": [
+        "release-ops",
+        "code-review"
+      ],
+      "platforms": [
+        "web",
+        "mcp",
+        "routines",
+        "group_chat"
+      ],
+      "requireApproval": true,
+      "maxTurns": 6,
+      "maxContextTokens": 128000,
+      "createdAt": "2026-12-19T13:10:50.171Z",
+      "updatedAt": "2026-12-19T13:10:50.171Z",
+      "runCount": 0
+    }
+  ],
+  "approvals": [],
+  "approvalPolicy": {
+    "requireApprovalDefault": true,
+    "alwaysApproveTools": [
+      "workspace_list",
+      "memory_read",
+      "kanban_list",
+      "agentforge_status"
+    ],
+    "alwaysDenyTools": []
+  },
+  "groupChats": [
+    {
+      "id": "room-launch-squad",
+      "title": "Launch Squad",
+      "botIds": [
+        "atlas",
+        "bolt",
+        "sentry",
+        "warden"
+      ],
+      "messages": [
+        {
+          "id": "msg-welcome",
+          "role": "system",
+          "senderId": "system",
+          "senderName": "System",
+          "senderEmoji": "🤖",
+          "content": "Collaboration room ready (4 bots: Atlas, Bolt, Sentry, Warden). Send a goal to run sequential planning, backend design, security review, and release sign-off.",
+          "turnOrigin": "group_chat",
+          "timestamp": "2026-12-19T13:10:50.171Z"
+        }
+      ],
+      "status": "idle",
+      "createdAt": "2026-12-19T13:10:50.171Z",
+      "updatedAt": "2026-12-19T13:10:50.171Z"
+    }
+  ],
+  "routines": [
+    {
+      "id": "routine-ops-digest",
+      "name": "Hourly Workspace & Queue Digest",
+      "botId": "warden",
+      "prompt": "Summarize the current workspace status, queued Kanban items, pending approvals, and recommend the single highest-priority next action.",
+      "intervalMinutes": 60,
+      "enabled": false,
+      "handoffBotId": "atlas",
+      "accumulateMemory": true,
+      "nextRunAt": "2026-12-19T14:10:50.171Z",
+      "runCount": 0,
+      "createdAt": "2026-12-19T13:10:50.171Z"
+    }
+  ],
+  "teams": [],
+  "delegations": [],
+  "kanbanMeta": {},
+  "mcpStats": {
+    "totalCalls": 2,
+    "lastCallAt": "2026-12-19T14:12:45.033Z"
+  },
+  "oauthClients": [],
+  "oauthCodes": [],
+  "oauthTokens": [],
+  "brain": [
+    {
+      "id": "brain-seed-approvals",
+      "title": "Approval policy",
+      "content": "All mutating workspace writes, task enqueues, and shared Brain writes require human approval by default before taking effect.",
+      "category": "procedure",
+      "tags": [
+        "safety",
+        "approvals"
+      ],
+      "authorId": "owner",
+      "authorName": "Owner",
+      "pinned": true,
+      "createdAt": "2026-12-19T18:28:22.157Z",
+      "updatedAt": "2026-12-19T18:28:22.157Z"
+    },
+    {
+      "id": "brain-seed-kanban",
+      "title": "Kanban workflow",
+      "content": "Add new tasks into Backlog or Queued. Only the dispatcher marks a task as Running so execution state stays reliable across all bots and the 3D Office.",
+      "category": "procedure",
+      "tags": [
+        "kanban",
+        "workflow"
+      ],
+      "authorId": "owner",
+      "authorName": "Owner",
+      "pinned": true,
+      "createdAt": "2026-12-19T18:28:22.157Z",
+      "updatedAt": "2026-12-19T18:28:22.157Z"
+    },
+    {
+      "id": "brain-seed-secrets",
+      "title": "No secrets in shared memory",
+      "content": "Never store API keys, tokens, passwords, or private files in the Universal Brain or bot notes. Keep all credentials server-side only.",
+      "category": "decision",
+      "tags": [
+        "security",
+        "secrets"
+      ],
+      "authorId": "owner",
+      "authorName": "Owner",
+      "pinned": false,
+      "createdAt": "2026-12-19T18:28:22.157Z",
+      "updatedAt": "2026-12-19T18:28:22.157Z"
+    }
+  ],
+  "brainSettings": {
+    "enabled": true,
+    "requireApprovalForBotWrites": true,
+    "blockSecrets": true,
+    "maxInjectedEntries": 8
+  },
+  "office": {
+    "paused": false,
+    "activeLayoutId": "default",
+    "layouts": [
+      {
+        "id": "default",
+        "name": "Studio Default",
+        "theme": "oak",
+        "pods": [
+          {
+            "index": 0,
+            "x": -3,
+            "z": -2,
+            "rotY": 3.141592653589793
+          },
+          {
+            "index": 1,
+            "x": -0.5,
+            "z": -2,
+            "rotY": 3.141592653589793
+          },
+          {
+            "index": 2,
+            "x": 2.5,
+            "z": -2,
+            "rotY": 3.141592653589793
+          },
+          {
+            "index": 3,
+            "x": -3,
+            "z": -0.5,
+            "rotY": 0
+          },
+          {
+            "index": 4,
+            "x": -0.5,
+            "z": -0.5,
+            "rotY": 0
+          },
+          {
+            "index": 5,
+            "x": 2.5,
+            "z": -0.5,
+            "rotY": 0
+          },
+          {
+            "index": 6,
+            "x": -6.5,
+            "z": -1.5,
+            "rotY": 1.5707963267948966
+          },
+          {
+            "index": 7,
+            "x": -6.5,
+            "z": 0.5,
+            "rotY": 1.5707963267948966
+          },
+          {
+            "index": 8,
+            "x": 6,
+            "z": -2,
+            "rotY": 3.141592653589793
+          },
+          {
+            "index": 9,
+            "x": 6,
+            "z": -0.5,
+            "rotY": 0
+          },
+          {
+            "index": 10,
+            "x": -3,
+            "z": 3,
+            "rotY": 3.141592653589793
+          },
+          {
+            "index": 11,
+            "x": -0.5,
+            "z": 3,
+            "rotY": 3.141592653589793
+          }
+        ],
+        "updatedAt": "2026-12-19T19:34:25.548Z"
+      }
+    ]
+  },
+  "officeEvents": [
+    {
+      "id": "oev-my3q152c-3769",
+      "seq": 1,
+      "timestamp": "2026-12-26T01:08:51.300Z",
+      "kind": "kanban_moved",
+      "botId": "bolt",
+      "zone": "kanban",
+      "summary": "Moved \"Verify Detail Card\" to queued"
+    },
+    {
+      "id": "oev-my3q157c-61a2",
+      "seq": 2,
+      "timestamp": "2026-12-26T01:08:51.480Z",
+      "kind": "kanban_moved",
+      "zone": "kanban",
+      "summary": "Removed \"Verify Detail Card\" from Kanban board"
+    }
+  ],
+  "externalAgentTasks": [],
+  "externalAgentConfig": {
+    "manusEnabled": true,
+    "grokEnabled": true,
+    "openaiEnabled": true,
+    "anthropicEnabled": true,
+    "geminiEnabled": true,
+    "deepseekEnabled": true,
+    "mistralEnabled": true,
+    "a2aEnabled": true
+  }
+}

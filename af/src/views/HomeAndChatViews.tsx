@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useState } from "react";
 import type { User } from "firebase/auth";
 import type { ModelCatalogItem } from "../data/catalog";
-import { SLASH_COMMANDS } from "../data/catalog";
+import { SLASH_COMMANDS, CONNECTOR_GROUPS } from "../data/catalog";
 import { FilePicker, AttachedFilePills, type AttachedFile } from "../FilePicker";
 import { PWAInstallButton } from "../PWAInstallButton";
 import { ICONS } from "../components/Icons";
@@ -13,6 +13,10 @@ import {
   type DesignViewport,
 } from "../shared/figmaTypes";
 import type { DesignStudioLaunchConfig } from "./DesignStudioView";
+import {
+  resolveEffectiveSystemPrompt,
+  type ModelSystemPromptMap,
+} from "../shared/modelPromptTypes";
 
 const MediaStudioModal = lazy(() =>
   import("../MediaStudioModal").then((m) => ({ default: m.MediaStudioModal }))
@@ -46,6 +50,8 @@ interface HomeViewProps {
   onSelectModel: (modelId: string) => void;
   onUploadProgress: (filename: string, percent: number) => void;
   notify: (msg: string) => void;
+  modelSystemPrompts?: ModelSystemPromptMap;
+  onEditSystemPrompt?: (modelId: string, label?: string) => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -76,11 +82,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectModel,
   onUploadProgress,
   notify,
+  modelSystemPrompts = {},
+  onEditSystemPrompt,
 }) => {
+  const hasCustomPrompt = resolveEffectiveSystemPrompt(selectedModel, modelSystemPrompts).hasCustom;
   const [designPrompt, setDesignPrompt] = useState("");
   const [designKit, setDesignKit] = useState<DesignKitId>("simple-ds");
   const [designViewport, setDesignViewport] = useState<DesignViewport>("desktop");
   const [designMode, setDesignMode] = useState<"light" | "dark">("light");
+  const [plusMenuMode, setPlusMenuMode] = useState<"none" | "main" | "agents" | "connectors">("none");
 
   return (
     <>
@@ -353,17 +363,141 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
 
         <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-2 py-1.5 shadow-2xs focus-within:border-slate-900 transition-colors">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setPlusMenuMode((m) => (m === "none" ? "main" : "none"))}
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-gray-500 hover:bg-gray-100 transition-colors shrink-0 cursor-pointer"
+              title="Add Agents or Connectors"
+              aria-label="Add agents or connectors"
+            >
+              {ICONS.plus}
+            </button>
+
+            {plusMenuMode !== "none" && (
+              <div className="absolute bottom-full left-0 mb-2 w-64 bg-white rounded-2xl border border-gray-200 shadow-xl overflow-hidden z-30 py-1 divide-y divide-gray-100">
+                {plusMenuMode === "main" && (
+                  <>
+                    <div className="px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">
+                      Add to Task
+                    </div>
+                    <div className="py-1">
+                      <button
+                        type="button"
+                        onClick={() => setPlusMenuMode("agents")}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-gray-50 flex items-center justify-between text-[13px] text-gray-900 cursor-pointer transition-colors"
+                      >
+                        <span className="font-medium flex items-center gap-2">
+                          <span>🤖</span> External Agents
+                        </span>
+                        <span className="text-gray-400">›</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPlusMenuMode("connectors")}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-gray-50 flex items-center justify-between text-[13px] text-gray-900 cursor-pointer transition-colors"
+                      >
+                        <span className="font-medium flex items-center gap-2">
+                          <span>🔌</span> Connectors & Data
+                        </span>
+                        <span className="text-gray-400">›</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {plusMenuMode === "agents" && (
+                  <>
+                    <div className="px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setPlusMenuMode("main")}
+                        className="text-blue-600 hover:underline cursor-pointer"
+                      >
+                        ← Back
+                      </button>
+                      <span>External Agents</span>
+                    </div>
+                    <div className="max-h-60 overflow-y-auto py-1">
+                      {[
+                        { id: "grok", name: "xAI Grok", badge: "xAI" },
+                        { id: "openai", name: "OpenAI GPT-4o", badge: "OpenAI" },
+                        { id: "anthropic", name: "Anthropic Claude 3.5", badge: "Claude" },
+                        { id: "gemini", name: "Google Gemini 2.5", badge: "Gemini" },
+                        { id: "deepseek", name: "DeepSeek Chat", badge: "DeepSeek" },
+                        { id: "mistral", name: "Mistral Large", badge: "Mistral" },
+                        { id: "manus", name: "Manus AI v2", badge: "Manus" },
+                        { id: "a2a", name: "A2A Protocol Peer", badge: "A2A" },
+                      ].map((ag) => (
+                        <button
+                          key={ag.id}
+                          type="button"
+                          onClick={() => {
+                            setPrompt(`@${ag.id} `);
+                            setPlusMenuMode("none");
+                          }}
+                          className="w-full px-3.5 py-2 text-left hover:bg-gray-50 flex items-center justify-between text-[13px] text-gray-900 cursor-pointer transition-colors"
+                        >
+                          <span className="font-medium">{ag.name}</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">{ag.badge}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                {plusMenuMode === "connectors" && (
+                  <>
+                    <div className="px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setPlusMenuMode("main")}
+                        className="text-blue-600 hover:underline cursor-pointer"
+                      >
+                        ← Back
+                      </button>
+                      <span>Connectors</span>
+                    </div>
+                    <div className="max-h-60 overflow-y-auto py-1 divide-y divide-gray-50">
+                      {CONNECTOR_GROUPS.map((g) => (
+                        <div key={g.group} className="py-1">
+                          <div className="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
+                            {g.group}
+                          </div>
+                          {g.items.map((c) => (
+                            <button
+                              key={c.name}
+                              type="button"
+                              onClick={() => {
+                                setPrompt(`#connector:${c.name.toLowerCase().replace(/[^a-z0-9]+/g, "_")} `);
+                                setPlusMenuMode("none");
+                              }}
+                              className="w-full px-3.5 py-2 text-left hover:bg-gray-50 flex items-center justify-between text-[12.5px] text-gray-900 cursor-pointer transition-colors"
+                            >
+                              <span className="font-medium">{c.name}</span>
+                              <span className="text-[11px] text-gray-400 truncate max-w-[120px]">{c.desc}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => {
               setShowCommandPalette(true);
               setPrompt("/");
             }}
-            className="w-9 h-9 rounded-xl flex items-center justify-center text-gray-500 hover:bg-gray-100 transition-colors shrink-0 cursor-pointer"
-            title="Commands"
-            aria-label="Open commands"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-gray-700 font-bold hover:bg-gray-100 transition-colors shrink-0 cursor-pointer border border-gray-200 text-[14px]"
+            title="Skills & Commands (/)"
+            aria-label="Open skills"
           >
-            {ICONS.plus}
+            /
           </button>
 
           <FilePicker
@@ -402,9 +536,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 selectedModel={selectedModel}
                 onSelect={onSelectModel}
                 onClose={() => setShowModelMenu(false)}
+                modelSystemPrompts={modelSystemPrompts}
+                onEditSystemPrompt={onEditSystemPrompt}
               />
             )}
           </div>
+
+          {onEditSystemPrompt && (
+            <button
+              type="button"
+              onClick={() => onEditSystemPrompt(selectedModel, currentModelObj.name)}
+              className={`px-2 h-8 rounded-lg border text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                hasCustomPrompt
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                  : "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100"
+              }`}
+              title={
+                hasCustomPrompt
+                  ? `Custom system prompt active for ${currentModelObj.name} (click to edit)`
+                  : `Edit system prompt for ${currentModelObj.name}`
+              }
+              aria-label="Edit model system prompt"
+            >
+              <span>Prompt</span>
+              {hasCustomPrompt && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+              )}
+            </button>
+          )}
 
           <input
             value={prompt}

@@ -72,9 +72,11 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   }, [open, onClose]);
 
   const isNavItemActive = (label: string) =>
+    (view === "bots" && label === "Bots Studio") ||
     (view === "preview" && label === "Canvas Preview") ||
     (view === "design" && label === "Design Studio") ||
     (view === "android-reforge" && label === "Android Reforge") ||
+    (view === "vms" && label === "VM Studio") ||
     (view === "terminal" && label === "Terminal") ||
     (view === "research" && label === "Deep Research") ||
     (view === "crew" && label === "Crew Missions") ||

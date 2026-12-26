@@ -174,7 +174,13 @@ const PrototypeNodeRenderer: React.FC<ProtoNodeProps> = ({
       style.padding = `${node.paddingTop || 0}px ${node.paddingRight || 0}px ${node.paddingBottom || 0}px ${node.paddingLeft || 0}px`;
     }
 
-    if (fill?.type === "GRADIENT_LINEAR" && fillBg && fillBg !== "transparent") {
+    if (fill?.type === "IMAGE" && fill.imageUrl) {
+      if (fillColor && fillColor !== "transparent") style.backgroundColor = fillColor;
+      style.backgroundImage = `url("${fill.imageUrl}")`;
+      style.backgroundSize = fill.imageFit || "cover";
+      style.backgroundPosition = "center";
+      style.backgroundRepeat = "no-repeat";
+    } else if (fill?.type === "GRADIENT_LINEAR" && fillBg && fillBg !== "transparent") {
       style.background = fillBg;
     } else if (fillColor && fillColor !== "transparent") {
       style.backgroundColor = fillColor;

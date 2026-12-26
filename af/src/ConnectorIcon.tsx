@@ -216,6 +216,14 @@ export const ConnectorIcon: React.FC<ConnectorIconProps> = ({ name, size = 20, c
     );
   }
 
+  if (norm.includes("dropbox")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Dropbox">
+        <path d="M7.5 4.5L3 7.4l4.5 2.9L12 7.4 7.5 4.5zm9 0L12 7.4l4.5 2.9L21 7.4l-4.5-2.9zM3 13.2l4.5 2.9 4.5-2.9-4.5-2.9L3 13.2zm13.5-2.9L12 13.2l4.5 2.9 4.5-2.9-4.5-2.9zM7.5 17.1l4.5 2.9 4.5-2.9-4.5-2.9-4.5 2.9z" fill="#0061FF" />
+      </svg>
+    );
+  }
+
   if (norm.includes("box") && !norm.includes("dropbox") && !norm.includes("sandbox")) {
     return (
       <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className}>
@@ -552,6 +560,458 @@ export const ConnectorIcon: React.FC<ConnectorIconProps> = ({ name, size = 20, c
       <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className}>
         <rect width="24" height="24" rx="5" fill="#B31B1B" />
         <path d="M7 17l5-10 5 10M9 13h6" stroke="white" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("unity")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Unity">
+        <path d="M12 2L20.5 6.9V17.1L12 22L3.5 17.1V6.9L12 2Z" stroke="#111827" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M12 2.4L19.8 6.9L12 11.4L4.2 6.9L12 2.4Z" fill="#111827" fillOpacity="0.9" />
+        <path d="M12 11.8L20.1 7.2V16.8L12 21.4V11.8Z" fill="#475569" />
+        <path d="M12 11.8L3.9 7.2V16.8L12 21.4V11.8Z" fill="#94A3B8" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("unreal")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Unreal Engine">
+        <circle cx="12" cy="12" r="10" fill="#0F172A" />
+        <path d="M8 7.5v6.2c0 1.6 1 2.8 2.6 2.8 1.1 0 1.9-.6 2.3-1.4l1.1 1.1 1.8-1.8-.8-.8V7.5h-1.8v6c0 .8-.5 1.3-1.2 1.3s-1.2-.5-1.2-1.3v-6H8z" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("godot")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Godot">
+        <rect x="2" y="2" width="20" height="20" rx="5" fill="#478CBF" />
+        <circle cx="8.8" cy="12" r="1.7" fill="white" />
+        <circle cx="15.2" cy="12" r="1.7" fill="white" />
+        <path d="M7.5 16h9v1.2a4.5 4.5 0 01-9 0V16z" fill="white" />
+        <path d="M12 5.5v3" stroke="white" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("blender")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Blender">
+        <circle cx="13" cy="13.5" r="6" stroke="#EA7600" strokeWidth="2.4" />
+        <circle cx="13" cy="13.5" r="2.3" fill="#265787" />
+        <path d="M4.5 10.5L13 7.5M8 6.5l5 1" stroke="#EA7600" strokeWidth="2.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("poly haven")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Poly Haven">
+        <circle cx="12" cy="12" r="9.5" fill="#0F766E" />
+        <path d="M6.5 15.5l4-6 3 4 2-2.5 2.5 4.5h-11.5z" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("steamworks") || norm.includes("steam")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Steamworks">
+        <circle cx="12" cy="12" r="10" fill="#171A21" />
+        <circle cx="15" cy="9" r="3" stroke="white" strokeWidth="1.6" />
+        <circle cx="8.5" cy="15.5" r="2" fill="white" />
+        <path d="M9.8 14.2l3.4-3.2" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("elevenlabs")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="ElevenLabs">
+        <rect width="24" height="24" rx="5" fill="#111827" />
+        <rect x="8.2" y="6" width="2.4" height="12" rx="1" fill="white" />
+        <rect x="13.4" y="6" width="2.4" height="12" rx="1" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("itch")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Itch.io">
+        <rect width="24" height="24" rx="5" fill="#FA5C5C" />
+        <path d="M6.5 8.5l2-2h7l2 2v8a1.5 1.5 0 01-1.5 1.5H8a1.5 1.5 0 01-1.5-1.5v-8z" fill="white" />
+        <circle cx="10" cy="12.5" r="1.1" fill="#FA5C5C" />
+        <circle cx="14" cy="12.5" r="1.1" fill="#FA5C5C" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("epic")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Epic Online Services">
+        <path d="M5 4h14v12l-7 4-7-4V4z" fill="#1E293B" />
+        <path d="M9 8h6v1.6h-4.2v1.6H14v1.6h-3.2v1.8H15V16H9V8z" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("miro")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Miro">
+        <rect width="24" height="24" rx="5" fill="#FFD02F" />
+        <path d="M6 17l2.5-9.5L11 17l2.5-10L16 17l2-9.5" stroke="#050038" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("google play")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Google Play">
+        <path d="M5 4.2L14.5 12 5 19.8V4.2z" fill="#0F9D58" />
+        <path d="M5 4.2L17.5 10 14.5 12 5 4.2z" fill="#4285F4" />
+        <path d="M5 19.8L14.5 12l3 2L5 19.8z" fill="#DB4437" />
+        <path d="M14.5 12l3-2L20 12l-2.5 2-3-2z" fill="#F4B400" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("app store")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="App Store Connect">
+        <rect width="24" height="24" rx="5" fill="#0A84FF" />
+        <path d="M12 6.5l-4.5 9.5M12 6.5l4.5 9.5M7 14h10" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("ldtk") || norm.includes("tiled")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="LDtk & Tiled">
+        <rect x="2.5" y="2.5" width="19" height="19" rx="4" fill="#1E293B" />
+        <rect x="5" y="5" width="4" height="4" rx="0.8" fill="#38BDF8" />
+        <rect x="10" y="5" width="4" height="4" rx="0.8" fill="#22C55E" />
+        <rect x="15" y="5" width="4" height="4" rx="0.8" fill="#FACC15" />
+        <rect x="5" y="10" width="4" height="4" rx="0.8" fill="#22C55E" />
+        <rect x="10" y="10" width="4" height="4" rx="0.8" fill="#F97316" />
+        <rect x="15" y="10" width="4" height="4" rx="0.8" fill="#38BDF8" />
+        <rect x="5" y="15" width="9" height="4" rx="0.8" fill="#818CF8" />
+        <rect x="15" y="15" width="4" height="4" rx="0.8" fill="#22C55E" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("houdini")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Houdini">
+        <rect width="24" height="24" rx="5" fill="#FF4713" />
+        <path
+          d="M12.6 4.8C10.1 6.7 8.4 9.5 8.4 12.6c0 2.6 1.7 4.7 4 4.7 2.1 0 3.7-1.6 3.7-3.7 0-1.6-1.1-2.8-2.5-2.8-1.1 0-2 .8-2 1.9 0 .7.4 1.3 1 1.5-.3.6-1 .9-1.6.7-.9-.3-1.4-1.3-1.3-2.5.1-2.2 1.5-4.3 3.7-5.6-0.2-0.7-0.4-1.4-0.8-2z"
+          fill="white"
+        />
+        <path
+          d="M7.2 13.4c0 3.1 2.4 5.8 5.4 5.8 3.1 0 5.5-2.5 5.5-5.6 0-1.5-.5-2.8-1.3-3.9"
+          stroke="white"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
+  if (norm.includes("meshy")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Meshy">
+        <rect width="24" height="24" rx="5" fill="#0F172A" />
+        <path d="M12 4l6.8 4v8L12 20l-6.8-4V8L12 4z" fill="#84CC16" fillOpacity="0.22" stroke="#A3E635" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M12 4v8m0 0l6.8-4M12 12L5.2 8M12 12v8" stroke="#BEF264" strokeWidth="1.3" strokeLinejoin="round" />
+        <path d="M12 12l6.8 4M12 12l-6.8 4" stroke="#65A30D" strokeWidth="1.1" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("tripo")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Tripo">
+        <rect width="24" height="24" rx="5" fill="#18181B" />
+        <path d="M12 4.5l6.5 3.75v7.5L12 19.5l-6.5-3.75v-7.5L12 4.5z" stroke="#818CF8" strokeWidth="1.4" strokeLinejoin="round" />
+        <path d="M12 6.8l4.2 7.2H7.8L12 6.8z" fill="#A78BFA" />
+        <path d="M12 6.8l4.2 7.2L12 17.2V6.8z" fill="#6366F1" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("sketchfab")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Sketchfab">
+        <circle cx="12" cy="12" r="10" fill="#1CAAD9" />
+        <path d="M12 6.2l5.2 2.9v5.8L12 17.8l-5.2-2.9V9.1L12 6.2z" fill="white" />
+        <path d="M12 11.7l5.2-2.6v5.8L12 17.8v-6.1z" fill="#BCE8F6" />
+        <path d="M12 11.7L6.8 9.1v5.8L12 17.8v-6.1z" fill="#E3F6FC" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("perforce")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Perforce Helix Core">
+        <rect width="24" height="24" rx="5" fill="#4040FF" />
+        <path d="M7.2 6.8c3.2 0 6.4 2.1 6.4 5.2s-3.2 5.2-6.4 5.2" stroke="white" strokeWidth="2" strokeLinecap="round" />
+        <path d="M16.8 6.8c-3.2 0-6.4 2.1-6.4 5.2s3.2 5.2 6.4 5.2" stroke="#93C5FD" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="12" cy="12" r="1.4" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("scenario")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Scenario">
+        <rect width="24" height="24" rx="5" fill="#0F172A" />
+        <path d="M4.5 12s3.1-5 7.5-5 7.5 5 7.5 5-3.1 5-7.5 5-7.5-5-7.5-5z" stroke="#2DD4BF" strokeWidth="1.7" />
+        <path d="M12 8.8l2.8 3.2L12 15.2 9.2 12 12 8.8z" fill="#2DD4BF" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("layer.ai")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Layer.ai">
+        <rect width="24" height="24" rx="5" fill="#3B0764" />
+        <path d="M12 5.2l7 3.5-7 3.5-7-3.5 7-3.5z" fill="#F0ABFC" />
+        <path d="M5 12.2l7 3.5 7-3.5" stroke="#D946EF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M5 15.8l7 3.4 7-3.4" stroke="#A855F7" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("aseprite")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Aseprite">
+        <rect x="4" y="4" width="16" height="16" rx="2.5" fill="#7D929E" />
+        <rect x="6" y="5.5" width="12" height="10.5" rx="1" fill="white" />
+        <rect x="8.5" y="8" width="2" height="4.2" fill="#2B303A" />
+        <rect x="13.5" y="8" width="2" height="4.2" fill="#2B303A" />
+        <rect x="6" y="16" width="12" height="2" fill="#526570" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("spine")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Spine & Rive">
+        <rect width="24" height="24" rx="5" fill="#1F2937" />
+        <path d="M7.5 17L12 12l4.5-5" stroke="#F97316" strokeWidth="2.2" strokeLinecap="round" />
+        <path d="M7.5 17l5.5 0.5" stroke="#38BDF8" strokeWidth="1.8" strokeLinecap="round" />
+        <circle cx="7.5" cy="17" r="2.1" fill="#FDBA74" />
+        <circle cx="12" cy="12" r="2.3" fill="#F97316" />
+        <circle cx="16.5" cy="7" r="2.1" fill="#FB923C" />
+        <circle cx="13.2" cy="17.5" r="1.5" fill="#38BDF8" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("fmod") || norm.includes("wwise")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="FMOD & Wwise">
+        <rect width="24" height="24" rx="5" fill="#0F172A" />
+        <rect x="5" y="10" width="2.2" height="4" rx="1" fill="#38BDF8" />
+        <rect x="8.6" y="6.5" width="2.2" height="11" rx="1" fill="#22D3EE" />
+        <rect x="12.2" y="4.8" width="2.2" height="14.4" rx="1" fill="#67E8F9" />
+        <rect x="15.8" y="8" width="2.2" height="8" rx="1" fill="#38BDF8" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("suno") || norm.includes("udio")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Suno & Udio">
+        <circle cx="12" cy="12" r="10" fill="#F43F5E" />
+        <circle cx="12" cy="12" r="6.2" stroke="white" strokeWidth="1.5" strokeOpacity="0.85" />
+        <path d="M10.5 14.8V9.2l4.8-1v5.6" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="9.2" cy="15.1" r="1.5" fill="white" />
+        <circle cx="14" cy="14.1" r="1.5" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("hacknplan")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="HacknPlan">
+        <rect width="24" height="24" rx="5" fill="#10B981" />
+        <rect x="4.8" y="5.5" width="4" height="13" rx="1" fill="white" />
+        <rect x="10" y="5.5" width="4" height="9" rx="1" fill="white" fillOpacity="0.9" />
+        <rect x="15.2" y="5.5" width="4" height="11" rx="1" fill="white" fillOpacity="0.75" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("machinations")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Machinations">
+        <rect width="24" height="24" rx="5" fill="#0F766E" />
+        <circle cx="7" cy="12" r="2.4" stroke="white" strokeWidth="1.6" />
+        <circle cx="16.8" cy="7.5" r="2.1" fill="#5EEAD4" />
+        <circle cx="16.8" cy="16.5" r="2.1" fill="#99F6E4" />
+        <path d="M9.3 11l5.5-2.6M9.3 13l5.5 2.6" stroke="white" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("ink") || norm.includes("twine")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Ink & Twine">
+        <rect width="24" height="24" rx="5" fill="#312E81" />
+        <path d="M12 19V11M12 11L7.5 6.5M12 11l4.5-4.5" stroke="white" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="7.5" cy="6.5" r="2" fill="#A5B4FC" />
+        <circle cx="16.5" cy="6.5" r="2" fill="#C4B5FD" />
+        <circle cx="12" cy="19" r="1.6" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("crowdin")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Crowdin">
+        <rect width="24" height="24" rx="5" fill="#2E3340" />
+        <circle cx="12" cy="12" r="6.5" stroke="white" strokeWidth="1.6" />
+        <path d="M5.5 12h13M12 5.5c2 2 2 11 0 13M12 5.5c-2 2-2 11 0 13" stroke="#60A5FA" strokeWidth="1.3" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("lokalise")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Lokalise">
+        <rect width="24" height="24" rx="5" fill="#FF6336" />
+        <rect x="6" y="7" width="12" height="2.4" rx="1" fill="white" />
+        <rect x="6" y="10.8" width="12" height="2.4" rx="1" fill="white" fillOpacity="0.88" />
+        <rect x="6" y="14.6" width="8.5" height="2.4" rx="1" fill="white" fillOpacity="0.72" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("playfab")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="PlayFab">
+        <rect width="24" height="24" rx="5" fill="#EA580C" />
+        <path d="M12 4.8l6.2 2.7v5.2c0 3.6-2.5 5.9-6.2 6.8-3.7-.9-6.2-3.2-6.2-6.8V7.5L12 4.8z" fill="white" fillOpacity="0.18" stroke="white" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M9.5 12.2l1.8 1.8 3.6-4" stroke="white" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("nakama")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Nakama">
+        <rect width="24" height="24" rx="5" fill="#3730A3" />
+        <path d="M12 4.5l6.5 3.7v7.6L12 19.5l-6.5-3.7V8.2L12 4.5z" stroke="#A5B4FC" strokeWidth="1.5" />
+        <path d="M9 15.5V8.5l6 7V8.5" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("photon")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Photon">
+        <circle cx="12" cy="12" r="10" fill="#004480" />
+        <circle cx="12" cy="12" r="6.5" stroke="#38BDF8" strokeWidth="1.5" />
+        <circle cx="12" cy="12" r="3.4" stroke="#E0F2FE" strokeWidth="1.5" />
+        <circle cx="12" cy="12" r="1.4" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("codemagic")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Codemagic">
+        <rect width="24" height="24" rx="5" fill="#007DFF" />
+        <path d="M12 4.8l1.6 4.6 4.6 1.6-4.6 1.6-1.6 4.6-1.6-4.6-4.6-1.6 4.6-1.6L12 4.8z" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("gameci")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="GameCI">
+        <rect width="24" height="24" rx="5" fill="#0F172A" />
+        <path d="M5.5 12a6.5 6.5 0 111.9 4.6" stroke="#38BDF8" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M10.2 8.8l5.2 3.2-5.2 3.2V8.8z" fill="#FACC15" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("backtrace")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Backtrace">
+        <rect width="24" height="24" rx="5" fill="#E11D48" />
+        <circle cx="12" cy="12" r="5.5" stroke="white" strokeWidth="1.7" />
+        <path d="M12 4.2v3M12 16.8v3M4.2 12h3M16.8 12h3" stroke="white" strokeWidth="1.7" strokeLinecap="round" />
+        <circle cx="12" cy="12" r="1.6" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("bugsplat")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="BugSplat">
+        <rect width="24" height="24" rx="5" fill="#DC2626" />
+        <ellipse cx="12" cy="13" rx="4.2" ry="4.8" fill="white" />
+        <circle cx="12" cy="7.5" r="2" fill="white" />
+        <path d="M6.5 10l2.2 1.2M17.5 10l-2.2 1.2M5.8 14h2.5M18.2 14h-2.5M6.8 17.5l2-1.2M17.2 17.5l-2-1.2" stroke="white" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("mod.io")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Mod.io">
+        <rect width="24" height="24" rx="5" fill="#00BFA5" />
+        <path d="M12 5l6 3.5v7L12 19l-6-3.5v-7L12 5z" fill="white" />
+        <path d="M9.5 14.5v-5L12 11.2l2.5-1.7v5" stroke="#00897B" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("curseforge")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="CurseForge">
+        <rect width="24" height="24" rx="5" fill="#F16436" />
+        <path d="M5.5 7.5h13l-1.5 3.5H13l1.2 4.5 2.5 2.5H7.3l2.5-2.5L11 11H7L5.5 7.5z" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("gameanalytics")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="GameAnalytics">
+        <rect width="24" height="24" rx="5" fill="#6D28D9" />
+        <rect x="5.5" y="13" width="3" height="5.5" rx="0.8" fill="#A78BFA" />
+        <rect x="10.5" y="9.5" width="3" height="9" rx="0.8" fill="#DDD6FE" />
+        <rect x="15.5" y="6" width="3" height="12.5" rx="0.8" fill="white" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("revenuecat")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="RevenueCat">
+        <rect width="24" height="24" rx="5" fill="#F2545B" />
+        <path d="M6.5 15.8V9.2L9.5 6l2.5 2.2L14.5 6l3 3.2v6.6a2.2 2.2 0 01-2.2 2.2H8.7a2.2 2.2 0 01-2.2-2.2z" fill="white" />
+        <circle cx="9.8" cy="12.5" r="1.1" fill="#F2545B" />
+        <circle cx="14.2" cy="12.5" r="1.1" fill="#F2545B" />
+      </svg>
+    );
+  }
+
+  if (norm.includes("finch")) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="none" className={className} aria-label="Finch Market">
+        <rect width="24" height="24" rx="5" fill="#0F172A" />
+        <path
+          d="M17.5 7.2c-2.2-.3-4.6.6-6.2 2.4L8.2 13l-2.7.5 1.9 1.9-.6 2.8 2.6-1.4c2.8-.2 5.4-1.8 6.8-4.4l2.1-.9-.8-1.5 1.6-1.2c-.5-.8-1-1.3-1.6-1.6z"
+          fill="#10B981"
+        />
+        <circle cx="15.2" cy="9.6" r="1" fill="#0F172A" />
       </svg>
     );
   }

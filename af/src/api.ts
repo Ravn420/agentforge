@@ -18,10 +18,17 @@ import {
   sanitizeAgentRouterApiKey,
   verifyAgentRouterInBrowser,
 } from "./utils/agentRouterClient";
+import type {
+  ModelSystemPromptEntry,
+  ModelSystemPromptMap,
+} from "./shared/modelPromptTypes";
+import type { LocalHfModelInfo } from "./shared/localModelsTypes";
+import type { AppActionReceipt, ChatClientEffect } from "./shared/selfControlTypes";
 
 export interface ChatMessage {
   role: string;
   content: string;
+  actionReceipts?: AppActionReceipt[];
 }
 
 export interface ChatSession {
@@ -230,25 +237,59 @@ function xhrRawUpload<T = any>(url: string, file: File, onProgress?: (percent: n
 }
 
 export const api = {
-  async reply(history: ChatMessage[], modelId?: string): Promise<string> {
+  async reply(
+    history: ChatMessage[],
+    modelId?: string,
+    systemPrompt?: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const out = await this.replyWithActions(history, modelId, systemPrompt, signal);
+    return out.reply;
+  },
+
+  async replyWithActions(
+    history: ChatMessage[],
+    modelId?: string,
+    systemPrompt?: string,
+    signal?: AbortSignal
+  ): Promise<{
+    reply: string;
+    actionReceipts?: AppActionReceipt[];
+    clientEffects?: ChatClientEffect[];
+  }> {
+    const cleanSystem = typeof systemPrompt === "string" ? systemPrompt.trim() : "";
     const isAr =
       typeof modelId === "string" &&
       (modelId === "agentrouter" ||
         modelId.startsWith("agentrouter:") ||
         modelId.startsWith("agentrouter/"));
+    if (signal?.aborted) {
+      const abortErr = new Error("Reply cancelled");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
     if (isAr) {
       const customOrigin = getStoredAgentRouterBaseUrl();
       const storedKey = getStoredAgentRouterKey();
       if (storedKey && customOrigin !== "https://agentrouter.org") {
         try {
+          const browserMessages = cleanSystem
+            ? [
+                { role: "system", content: cleanSystem },
+                ...history.filter((m) => m.role !== "system"),
+              ]
+            : history;
           const browserReply = await executeAgentRouterInBrowser({
             model: modelId,
-            messages: history,
+            messages: browserMessages,
             apiKey: storedKey,
             baseUrl: customOrigin,
           });
-          return browserReply.text;
+          return { reply: browserReply.text };
         } catch (browserErr: any) {
+          if (signal?.aborted || browserErr?.name === "AbortError") {
+            throw browserErr;
+          }
           const msg = String(browserErr?.message || "");
           const isCorsOrClientErr =
             browserErr instanceof TypeError ||
@@ -261,38 +302,75 @@ export const api = {
       }
     }
     try {
-      const data = await requestJson<{ reply?: string; wafBlocked?: boolean; error?: string }>(
+      const data = await requestJson<{
+        reply?: string;
+        actionReceipts?: AppActionReceipt[];
+        clientEffects?: ChatClientEffect[];
+        wafBlocked?: boolean;
+        error?: string;
+      }>(
         "/api/chat/reply",
-        jsonPost({ history, model: modelId }),
+        {
+          ...jsonPost({
+            history,
+            model: modelId,
+            ...(cleanSystem ? { systemPrompt: cleanSystem } : {}),
+          }),
+          signal,
+        },
         "Request failed"
       );
+      if (signal?.aborted) {
+        const abortErr = new Error("Reply cancelled");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
       if (isAr && data?.wafBlocked) {
         const key = getStoredAgentRouterKey();
         if (key) {
+          const browserMessages = cleanSystem
+            ? [
+                { role: "system", content: cleanSystem },
+                ...history.filter((m) => m.role !== "system"),
+              ]
+            : history;
           const browserReply = await executeAgentRouterInBrowser({
             model: modelId,
-            messages: history,
+            messages: browserMessages,
             apiKey: key,
             baseUrl: getStoredAgentRouterBaseUrl(),
           });
-          return browserReply.text;
+          return { reply: browserReply.text };
         }
         throw new Error(data.error || "AgentRouter API key is missing.");
       }
       const text = typeof data?.reply === "string" ? data.reply.trim() : "";
       if (!text) throw new Error("The model returned an empty reply.");
-      return text;
+      return {
+        reply: text,
+        actionReceipts: Array.isArray(data?.actionReceipts) ? data.actionReceipts : undefined,
+        clientEffects: Array.isArray(data?.clientEffects) ? data.clientEffects : undefined,
+      };
     } catch (err: any) {
+      if (signal?.aborted || err?.name === "AbortError") {
+        throw err;
+      }
       if (isAr && (err?.data?.wafBlocked || err?.status === 403 || err?.status === 502 || err?.status === 503)) {
         const key = getStoredAgentRouterKey();
         if (key) {
+          const browserMessages = cleanSystem
+            ? [
+                { role: "system", content: cleanSystem },
+                ...history.filter((m) => m.role !== "system"),
+              ]
+            : history;
           const browserReply = await executeAgentRouterInBrowser({
             model: modelId,
-            messages: history,
+            messages: browserMessages,
             apiKey: key,
             baseUrl: getStoredAgentRouterBaseUrl(),
           });
-          return browserReply.text;
+          return { reply: browserReply.text };
         }
       }
       throw err;
@@ -651,6 +729,136 @@ export const api = {
     return safeJson("/api/llm/clear-key", { success: false }, jsonPost({ providerId }));
   },
 
+  deleteCustomLlmProvider(providerId: string): Promise<{ success: boolean; error?: string }> {
+    return safeJson(
+      `/api/llm/providers/custom/${encodeURIComponent(providerId)}`,
+      { success: false },
+      { method: "DELETE" }
+    );
+  },
+
+  getModelSystemPrompts(): Promise<{
+    success: boolean;
+    prompts: ModelSystemPromptMap;
+    defaultChatPrompt?: string;
+  }> {
+    return safeJson("/api/llm/system-prompts", { success: false, prompts: {} });
+  },
+
+  saveModelSystemPrompt(input: {
+    modelId: string;
+    systemPrompt: string;
+    enabled?: boolean;
+    jailbreakEnabled?: boolean;
+    provider?: string;
+    label?: string;
+  }): Promise<{
+    success: boolean;
+    entry?: ModelSystemPromptEntry;
+    prompts?: ModelSystemPromptMap;
+    error?: string;
+  }> {
+    return requestJson("/api/llm/system-prompts", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteModelSystemPrompt(modelId: string): Promise<{
+    success: boolean;
+    deleted?: boolean;
+    prompts?: ModelSystemPromptMap;
+  }> {
+    return requestJson("/api/llm/system-prompts/delete", jsonPost({ modelId }));
+  },
+
+  syncModelSystemPrompts(entries: ModelSystemPromptEntry[]): Promise<{
+    success: boolean;
+    prompts?: ModelSystemPromptMap;
+  }> {
+    return safeJson("/api/llm/system-prompts/sync", { success: false }, jsonPost({ entries }));
+  },
+
+  async testModelSystemPrompt(params: {
+    modelId: string;
+    systemPrompt?: string;
+    jailbreakEnabled?: boolean;
+    prompt?: string;
+  }): Promise<{
+    success: boolean;
+    model?: string;
+    modelUsed?: string;
+    protocol?: string;
+    source?: string;
+    via?: "browser" | "server";
+    latencyMs?: number;
+    text?: string;
+    error?: string;
+  }> {
+    const cleanModel = String(params.modelId || "gemini-4-hydrogen").replace(/^provider:/, "");
+    const isAr =
+      cleanModel === "agentrouter" ||
+      cleanModel.startsWith("agentrouter:") ||
+      cleanModel.startsWith("agentrouter/");
+    const startedAt = Date.now();
+    try {
+      const res = await requestJson<any>(
+        "/api/llm/system-prompts/test",
+        jsonPost({
+          modelId: params.modelId,
+          systemPrompt: params.systemPrompt,
+          jailbreakEnabled: params.jailbreakEnabled,
+          prompt: params.prompt,
+        }),
+      );
+      if (isAr && res?.wafBlocked) {
+        const key = getStoredAgentRouterKey();
+        if (key) {
+          const out = await executeAgentRouterInBrowser({
+            model: cleanModel === "agentrouter" ? "agentrouter:claude-sonnet-4-5-20250929" : cleanModel,
+            messages: [
+              ...(params.systemPrompt?.trim()
+                ? [{ role: "system", content: params.systemPrompt.trim() }]
+                : []),
+              {
+                role: "user",
+                content:
+                  params.prompt?.trim() ||
+                  "Briefly introduce yourself in one or two sentences following your system instructions.",
+              },
+            ],
+            maxTokens: 240,
+            apiKey: key,
+            baseUrl: getStoredAgentRouterBaseUrl(),
+          });
+          return {
+            success: true,
+            model: cleanModel,
+            modelUsed: out.modelUsed,
+            protocol: out.protocol,
+            source: "override",
+            via: "browser",
+            latencyMs: Date.now() - startedAt,
+            text: out.text,
+          };
+        }
+      }
+      return {
+        ...res,
+        via: "server",
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        model: cleanModel,
+        via: "server",
+        latencyMs: Date.now() - startedAt,
+        error: err?.data?.error || err?.message || "Live system prompt test failed.",
+      };
+    }
+  },
+
   getAgentRouterModels(): Promise<{
     configured: boolean;
     baseUrl: string;
@@ -672,6 +880,7 @@ export const api = {
     prompt?: string;
     apiKey?: string;
     customBaseUrl?: string;
+    systemPrompt?: string;
   }): Promise<{
     success: boolean;
     model: string;
@@ -688,6 +897,7 @@ export const api = {
     );
     const cleanPrompt =
       String(params.prompt || "").trim() || "Reply with OK and identify your model name.";
+    const cleanSystem = typeof params.systemPrompt === "string" ? params.systemPrompt.trim() : "";
     const isCustomRelay = effectiveOrigin !== "https://agentrouter.org";
     const startedAt = Date.now();
 
@@ -698,7 +908,10 @@ export const api = {
       const out = await executeAgentRouterInBrowser({
         model: params.model,
         prompt: cleanPrompt,
-        messages: [{ role: "user", content: cleanPrompt }],
+        messages: [
+          ...(cleanSystem ? [{ role: "system", content: cleanSystem }] : []),
+          { role: "user", content: cleanPrompt },
+        ],
         maxTokens: 160,
         apiKey: cleanKey,
         baseUrl: effectiveOrigin,
@@ -759,6 +972,7 @@ export const api = {
             prompt: cleanPrompt,
             apiKey: cleanKey,
             customBaseUrl: effectiveOrigin,
+            ...(cleanSystem ? { systemPrompt: cleanSystem } : {}),
           })
         );
         return {
@@ -794,6 +1008,7 @@ export const api = {
           prompt: cleanPrompt,
           apiKey: cleanKey || undefined,
           customBaseUrl: effectiveOrigin,
+          ...(cleanSystem ? { systemPrompt: cleanSystem } : {}),
         })
       );
       if (srv?.wafBlocked && cleanKey) {
@@ -954,11 +1169,23 @@ export const api = {
     return safeJson("/api/venice/delete-account", (err) => ({ success: false, message: err?.message || "Failed to delete account" }), jsonPost({ id }));
   },
 
-  callVeniceCompletion(model: string, prompt: string, messages?: ChatMessage[], temperature = 0.7): Promise<any> {
+  callVeniceCompletion(
+    model: string,
+    prompt: string,
+    messages?: ChatMessage[],
+    temperature = 0.7,
+    systemPrompt?: string
+  ): Promise<any> {
     return safeJson(
       "/api/venice/completions",
       (err) => ({ success: false, text: `Error calling Venice completions: ${err?.message || "Request failed"}` }),
-      jsonPost({ model, prompt, messages, temperature })
+      jsonPost({
+        model,
+        prompt,
+        messages,
+        temperature,
+        ...(systemPrompt?.trim() ? { systemPrompt: systemPrompt.trim() } : {}),
+      })
     );
   },
 
@@ -1412,6 +1639,20 @@ export const api = {
 
   deleteDesignCorpusEntry(id: string): Promise<{ success: boolean; id: string; entries: DesignCorpusEntry[] }> {
     return requestJson(`/api/design/corpus/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  getLocalHfModels(query?: string, limit = 18): Promise<{
+    success: boolean;
+    cached?: boolean;
+    query: string;
+    fetchedAt: string;
+    liveCount: number;
+    warning?: string;
+    models: LocalHfModelInfo[];
+  }> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (query && query.trim()) params.set("q", query.trim());
+    return requestJson(`/api/hf/local-models?${params.toString()}`);
   },
 };
 

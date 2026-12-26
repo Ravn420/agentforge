@@ -24,13 +24,15 @@ export type DesignTokenKey =
   | "border";
 
 export interface DesignPaint {
-  type: "SOLID" | "GRADIENT_LINEAR";
+  type: "SOLID" | "GRADIENT_LINEAR" | "IMAGE";
   color: string;
   opacity?: number;
   tokenRef?: DesignTokenKey;
   gradientToColor?: string;
   gradientToTokenRef?: DesignTokenKey;
   gradientAngle?: number;
+  imageUrl?: string;
+  imageFit?: "cover" | "contain";
 }
 
 export interface DesignEffect {
@@ -1287,17 +1289,19 @@ export function normalizeDesignNode(raw: any, vars: DesignVariables, isRoot = fa
 
   const fills: DesignPaint[] | undefined = Array.isArray(raw?.fills)
     ? raw.fills
-        .filter((f: any) => f && (f.color || f.tokenRef))
+        .filter((f: any) => f && (f.color || f.tokenRef || f.imageUrl))
         .map((f: any) => {
-          const isGrad = f.type === "GRADIENT_LINEAR" && (f.gradientToColor || f.gradientToTokenRef);
+          const isImage = f.type === "IMAGE" && typeof f.imageUrl === "string" && f.imageUrl.trim().length > 0;
+          const isGrad = !isImage && f.type === "GRADIENT_LINEAR" && (f.gradientToColor || f.gradientToTokenRef);
           return {
-            type: isGrad ? ("GRADIENT_LINEAR" as const) : ("SOLID" as const),
+            type: isImage ? ("IMAGE" as const) : isGrad ? ("GRADIENT_LINEAR" as const) : ("SOLID" as const),
             color: typeof f.color === "string" ? f.color : vars.surface,
             opacity: typeof f.opacity === "number" ? f.opacity : 1,
             ...(f.tokenRef ? { tokenRef: f.tokenRef } : {}),
             ...(isGrad && typeof f.gradientToColor === "string" ? { gradientToColor: f.gradientToColor } : {}),
             ...(isGrad && f.gradientToTokenRef ? { gradientToTokenRef: f.gradientToTokenRef } : {}),
             ...(isGrad && typeof f.gradientAngle === "number" ? { gradientAngle: f.gradientAngle } : {}),
+            ...(isImage ? { imageUrl: f.imageUrl, imageFit: f.imageFit === "contain" ? ("contain" as const) : ("cover" as const) } : {}),
           };
         })
     : isRoot

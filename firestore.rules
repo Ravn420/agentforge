@@ -97,6 +97,23 @@ service cloud.firestore {
              (!('implementedPath' in data) || (data.implementedPath is string && data.implementedPath.size() <= 300));
     }
 
+    function isValidModelPrompt(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'modelId', 'systemPrompt', 'enabled', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'ownerId', 'modelId', 'systemPrompt', 'enabled', 'updatedAt', 'provider', 'label', 'jailbreakEnabled'
+             ]) &&
+             isValidId(data.id) &&
+             isValidId(data.ownerId) &&
+             data.ownerId == request.auth.uid &&
+             data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 200 &&
+             data.systemPrompt is string && data.systemPrompt.size() <= 16000 &&
+             data.enabled is bool &&
+             data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64 &&
+             (!('provider' in data) || (data.provider is string && data.provider.size() <= 64)) &&
+             (!('label' in data) || (data.label is string && data.label.size() <= 120)) &&
+             (!('jailbreakEnabled' in data) || data.jailbreakEnabled is bool);
+    }
+
     // --- Collections ---
     match /projects/{projectId} {
       allow get: if isSignedIn() && isValidId(projectId) && isOwner(existing());
@@ -160,6 +177,25 @@ service cloud.firestore {
                       incoming().diff(existing()).affectedKeys().hasOnly([
                         'name', 'updatedAt', 'kit', 'activePageId', 'variables', 'pages',
                         'components', 'projectId', 'projectName', 'projectScanSummary', 'implementedPath'
+                      ]);
+    }
+
+    match /modelPrompts/{promptId} {
+      allow get: if isSignedIn() && isValidId(promptId) && isOwner(existing());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && isEmailVerified() && isValidId(promptId) && isOwner(existing());
+
+      allow create: if isSignedIn() && isEmailVerified() && isValidId(promptId) &&
+                      isValidModelPrompt(incoming()) &&
+                      incoming().id == promptId;
+
+      allow update: if isSignedIn() && isEmailVerified() && isValidId(promptId) &&
+                      isValidModelPrompt(incoming()) && isOwner(existing()) &&
+                      incoming().ownerId == existing().ownerId &&
+                      incoming().id == existing().id &&
+                      incoming().modelId == existing().modelId &&
+                      incoming().diff(existing()).affectedKeys().hasOnly([
+                        'systemPrompt', 'enabled', 'updatedAt', 'provider', 'label', 'jailbreakEnabled'
                       ]);
     }
   }

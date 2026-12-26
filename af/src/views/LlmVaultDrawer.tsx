@@ -8,6 +8,11 @@ import {
   clearAgentRouterBrowserCache,
   DEFAULT_AGENTROUTER_MODELS,
 } from "../utils/agentRouterClient";
+import {
+  getProviderScopeId,
+  resolveEffectiveSystemPrompt,
+  type ModelSystemPromptMap,
+} from "../shared/modelPromptTypes";
 
 const AGENTROUTER_CF_WORKER_SNIPPET = `export default {
   async fetch(request) {
@@ -87,6 +92,9 @@ export interface LlmVaultDrawerProps {
   setShowLlmKey: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   handleTestLlmProvider: (providerId: string) => void;
   onClearLlmKey?: (providerId: string) => void;
+  onRemoveCustomProvider?: (providerId: string) => void;
+  modelSystemPrompts?: ModelSystemPromptMap;
+  onEditSystemPrompt?: (modelId: string, label?: string) => void;
 }
 
 export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
@@ -115,6 +123,9 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
   setShowLlmKey,
   handleTestLlmProvider,
   onClearLlmKey,
+  onRemoveCustomProvider,
+  modelSystemPrompts = {},
+  onEditSystemPrompt,
 }) => {
   const [showRelayGuide, setShowRelayGuide] = useState(false);
   const [relayGuideTab, setRelayGuideTab] = useState<"local" | "worker">(() =>
@@ -183,6 +194,7 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
   const handleTestSingleArModel = async () => {
     const apiKey = (llmKeys.agentrouter || "").trim();
     const customBaseUrl = (llmKeys.agentrouter_base_url || "").trim();
+    const resolved = resolveEffectiveSystemPrompt(arTestModel, modelSystemPrompts);
     setArTestingSingle(true);
     try {
       const res = await api.testAgentRouterModel({
@@ -190,6 +202,7 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
         prompt: arTestPrompt,
         apiKey,
         customBaseUrl,
+        systemPrompt: resolved.hasCustom ? resolved.prompt : undefined,
       });
       setArSingleResult(res);
     } finally {
@@ -211,11 +224,13 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
         setArBatchResults((prev) =>
           prev.map((row) => (row.model === model ? { ...row, status: "running" } : row))
         );
+        const resolved = resolveEffectiveSystemPrompt(model, modelSystemPrompts);
         const res = await api.testAgentRouterModel({
           model,
           prompt: arTestPrompt,
           apiKey,
           customBaseUrl,
+          systemPrompt: resolved.hasCustom ? resolved.prompt : undefined,
         });
         setArBatchResults((prev) =>
           prev.map((row) =>
@@ -255,13 +270,37 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
               <div className="text-[14px] font-semibold text-gray-900">GitHub Copilot</div>
               <div className="text-[11.5px] text-gray-500">OAuth device flow or personal token</div>
             </div>
-            <span
-              className={`text-[11px] font-mono font-medium ${
-                copilotAuth.connected ? "text-emerald-700" : "text-gray-400"
-              }`}
-            >
-              {copilotAuth.connected ? "Connected" : "Disconnected"}
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {onEditSystemPrompt && (() => {
+                const scopeId = getProviderScopeId("githubcopilot");
+                const hasCustom = Boolean(
+                  modelSystemPrompts[scopeId]?.enabled &&
+                  modelSystemPrompts[scopeId]?.systemPrompt.trim()
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onEditSystemPrompt(scopeId, "GitHub Copilot (All models)")
+                    }
+                    className={`px-2 py-1 rounded-lg border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                      hasCustom
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        : "border-gray-200 bg-white text-gray-600 hover:text-gray-900 hover:bg-gray-50"
+                    }`}
+                  >
+                    {hasCustom ? "Prompt ●" : "System Prompt"}
+                  </button>
+                );
+              })()}
+              <span
+                className={`text-[11px] font-mono font-medium ${
+                  copilotAuth.connected ? "text-emerald-700" : "text-gray-400"
+                }`}
+              >
+                {copilotAuth.connected ? "Connected" : "Disconnected"}
+              </span>
+            </div>
           </div>
 
           {copilotAuth.connected ? (
@@ -377,14 +416,38 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
                 Auto-rotating pool for private completions
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleFillVeniceRoster}
-              disabled={venicePool.loading}
-              className="px-2.5 py-1 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-800 text-[11.5px] font-medium transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-            >
-              Refresh slots
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onEditSystemPrompt && (() => {
+                const scopeId = getProviderScopeId("venice");
+                const hasCustom = Boolean(
+                  modelSystemPrompts[scopeId]?.enabled &&
+                  modelSystemPrompts[scopeId]?.systemPrompt.trim()
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onEditSystemPrompt(scopeId, "Venice.ai (All models)")
+                    }
+                    className={`px-2 py-1 rounded-lg border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                      hasCustom
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        : "border-gray-200 bg-white text-gray-600 hover:text-gray-900 hover:bg-gray-50"
+                    }`}
+                  >
+                    {hasCustom ? "Prompt ●" : "Prompt"}
+                  </button>
+                );
+              })()}
+              <button
+                type="button"
+                onClick={handleFillVeniceRoster}
+                disabled={venicePool.loading}
+                className="px-2.5 py-1 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-800 text-[11.5px] font-medium transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                Refresh slots
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 border border-gray-200 rounded-xl divide-x divide-gray-200 text-center tabular-nums">
@@ -589,7 +652,24 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
 
           {/* Completions Tester */}
           <div className="border border-gray-200 rounded-xl p-3 space-y-2.5 bg-gray-50/50">
-            <div className="text-[12px] font-semibold text-gray-900">Completions Tester</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[12px] font-semibold text-gray-900">Completions Tester</div>
+              {onEditSystemPrompt && (() => {
+                const targetModel = venicePool.testModel || "venice-llama-3.3-70b";
+                const eff = resolveEffectiveSystemPrompt(targetModel, modelSystemPrompts);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onEditSystemPrompt(targetModel, targetModel)}
+                    className={`text-[10.5px] font-medium cursor-pointer hover:underline ${
+                      eff.hasCustom ? "text-emerald-700" : "text-gray-500 hover:text-gray-900"
+                    }`}
+                  >
+                    {eff.hasCustom ? "Edit prompt ●" : "Edit prompt"}
+                  </button>
+                );
+              })()}
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
@@ -669,11 +749,21 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="text-[15px] shrink-0">{p.icon || "🤖"}</span>
                       <div className="min-w-0">
-                        <div className="text-[13px] font-semibold text-gray-900 truncate">
-                          {p.name}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[13px] font-semibold text-gray-900 truncate">
+                            {p.name}
+                          </span>
+                          {p.isCustom && (
+                            <span className="text-[9.5px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                              Custom
+                            </span>
+                          )}
                         </div>
-                        <div className="text-[11px] text-gray-500 tabular-nums">
+                        <div className="text-[11px] text-gray-500 tabular-nums truncate">
                           {p.badge || p.desc || "Hosted"} · {p.sampleModels?.length || p.modelCount || 0} models
+                          {p.isCustom && p.customBaseUrl && (
+                            <span className="font-mono text-[10px] text-gray-400"> · {p.customBaseUrl}</span>
+                          )}
                           {p.docsUrl && (
                             <>
                               {" · "}
@@ -690,11 +780,49 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
                         </div>
                       </div>
                     </div>
-                    {status?.success && (
-                      <span className="text-[11px] font-mono text-emerald-700 shrink-0">
-                        Verified
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {p.isCustom && onRemoveCustomProvider && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveCustomProvider(p.id)}
+                          className="px-2 py-0.5 rounded-lg border border-rose-200 bg-white text-[10.5px] font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      {onEditSystemPrompt && (() => {
+                        const scopeId = getProviderScopeId(p.id);
+                        const hasCustom = Boolean(
+                          modelSystemPrompts[scopeId]?.enabled &&
+                          modelSystemPrompts[scopeId]?.systemPrompt.trim()
+                        );
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onEditSystemPrompt(scopeId, `${p.name} (All models)`)
+                            }
+                            className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                              hasCustom
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                : "border-gray-200 bg-white text-gray-600 hover:text-gray-900 hover:bg-gray-50"
+                            }`}
+                          >
+                            {hasCustom ? "Prompt ●" : "Prompt"}
+                          </button>
+                        );
+                      })()}
+                      {status?.success && (
+                        <span className="text-[11px] font-mono text-emerald-700 shrink-0">
+                          Verified
+                        </span>
+                      )}
+                      {!status?.success && p.hasKey && (
+                        <span className="text-[11px] font-mono text-emerald-600 shrink-0">
+                          Key set
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex gap-2">
@@ -1066,9 +1194,30 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
                               <span className="text-[11.5px] font-semibold text-gray-900">
                                 AgentRouter Model Response Tester
                               </span>
-                              <span className="text-[10.5px] font-mono text-gray-500 tabular-nums">
-                                {arModelsList.length} models
-                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {onEditSystemPrompt && (() => {
+                                  const eff = resolveEffectiveSystemPrompt(arTestModel, modelSystemPrompts);
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onEditSystemPrompt(
+                                          arTestModel,
+                                          arTestModel.replace(/^agentrouter:/, "")
+                                        )
+                                      }
+                                      className={`text-[10.5px] font-medium cursor-pointer hover:underline ${
+                                        eff.hasCustom ? "text-emerald-700" : "text-gray-500 hover:text-gray-900"
+                                      }`}
+                                    >
+                                      {eff.hasCustom ? "Edit prompt ●" : "Edit prompt"}
+                                    </button>
+                                  );
+                                })()}
+                                <span className="text-[10.5px] font-mono text-gray-500 tabular-nums">
+                                  {arModelsList.length} models
+                                </span>
+                              </div>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                               <select

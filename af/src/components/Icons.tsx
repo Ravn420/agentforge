@@ -175,4 +175,24 @@ export const ICONS: Record<string, React.ReactNode> = {
       <line x1="10.5" y1="18" x2="13.5" y2="18" />
     </svg>
   ),
+  bot: (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="4" y="8" width="16" height="12" rx="3" />
+      <line x1="12" y1="4" x2="12" y2="8" />
+      <circle cx="12" cy="3" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="9.2" cy="13.5" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="14.8" cy="13.5" r="1.2" fill="currentColor" stroke="none" />
+      <line x1="9.5" y1="16.8" x2="14.5" y2="16.8" />
+    </svg>
+  ),
+  server: (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="6.5" rx="1.8" />
+      <rect x="3" y="13.5" width="18" height="6.5" rx="1.8" />
+      <circle cx="7" cy="7.25" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="7" cy="16.75" r="0.9" fill="currentColor" stroke="none" />
+      <line x1="11" y1="7.25" x2="17" y2="7.25" />
+      <line x1="11" y1="16.75" x2="17" y2="16.75" />
+    </svg>
+  ),
 };

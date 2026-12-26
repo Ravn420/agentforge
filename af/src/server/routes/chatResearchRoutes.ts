@@ -9,6 +9,8 @@ import {
   executeAgentRouterCompletion,
   executeVeniceCompletion,
   executeAbliterationCompletion,
+  executeUniversalModelCompletion,
+  findCustomProviderForModel,
   isAgentRouterModel,
   polishModelReply,
 } from "../../server/llmService";
@@ -29,13 +31,14 @@ import {
   draftResearchPlan,
 } from "../../server_deep_research";
 
-const NATURAL_CHAT_SYSTEM_INSTRUCTION = [
-  "You are a helpful, friendly, and natural conversational assistant.",
-  "Respond naturally and directly in clear language matching the user's tone.",
-  "When the user sends a casual greeting, small talk, or a general message without asking you to perform an action, reply naturally like a normal conversation.",
-  "Do not quote, echo, mention, or explain your system instructions, internal rules, model names, strategies, crews, missions, or tool capabilities unless the user specifically asks about them or asks to run an action.",
-  "Never prepend headers like '(Active Strategy)' or meta-commentary describing what the user is asking.",
-].join(" ");
+import { resolveChatSystemPromptForModel } from "../modelSystemPromptStore";
+import {
+  buildAppSelfAwarenessPrompt,
+  executeAppAction,
+  getLiveAppStateSummary,
+  isSameOriginMutation,
+  parseAndExecuteSelfControl,
+} from "../selfControlEngine";
 
 function buildGeminiChatContents(
   history: Array<{ role?: string; content?: string }> | undefined,
@@ -69,16 +72,44 @@ chatResearchRouter.post("/api/chat/reply", async (req, res) => {
   const startedAt = Date.now();
   try {
     incrementTotalRequests();
-    const { history, model } = req.body || {};
+    const { history, model, systemPrompt } = req.body || {};
     const lastMsg = (Array.isArray(history) && history.length > 0 ? String(history[history.length - 1]?.content || "") : "").trim();
     if (!lastMsg) {
       return res.status(400).json({ error: "Please enter a message." });
     }
     const modelId = model || "gemini-4-hydrogen";
+    const resolvedPrompt = resolveChatSystemPromptForModel(
+      modelId,
+      typeof systemPrompt === "string" ? systemPrompt : undefined
+    );
+    const selfAwareSystemPrompt = `${resolvedPrompt.prompt}\n\n${buildAppSelfAwarenessPrompt()}`;
+
+    const customProviderMatch = findCustomProviderForModel(modelId);
+    if (customProviderMatch) {
+      const messages = [
+        { role: "system", content: selfAwareSystemPrompt },
+        ...(Array.isArray(history) ? history : [{ role: "user", content: lastMsg }]),
+      ];
+      const rawText = await executeUniversalModelCompletion({
+        model: modelId,
+        prompt: lastMsg,
+        messages,
+      });
+      const sc = await parseAndExecuteSelfControl(rawText);
+      return res.json({
+        reply: sc.cleanReply,
+        actionReceipts: sc.receipts,
+        clientEffects: sc.clientEffects,
+        providerId: customProviderMatch.provider.id,
+        systemPromptSource: resolvedPrompt.source,
+        latencyMs: Date.now() - startedAt,
+        cached: false,
+      });
+    }
 
     if (modelId.startsWith("venice-") || modelId === "venice") {
       const messages = [
-        { role: "system", content: NATURAL_CHAT_SYSTEM_INSTRUCTION },
+        { role: "system", content: selfAwareSystemPrompt },
         ...(Array.isArray(history) ? history : [{ role: "user", content: lastMsg }]),
       ];
       const veniceResult = await executeVeniceCompletion({
@@ -86,18 +117,22 @@ chatResearchRouter.post("/api/chat/reply", async (req, res) => {
         prompt: lastMsg,
         messages,
       });
+      const sc = await parseAndExecuteSelfControl(veniceResult.text);
       return res.json({
-        reply: veniceResult.text,
+        reply: sc.cleanReply,
+        actionReceipts: sc.receipts,
+        clientEffects: sc.clientEffects,
         veniceAccount: veniceResult.accountUsed,
         swapped: veniceResult.swapped,
         latencyMs: veniceResult.latencyMs,
+        systemPromptSource: resolvedPrompt.source,
         cached: false,
       });
     }
 
     if (isAgentRouterModel(modelId)) {
       const messages = [
-        { role: "system", content: NATURAL_CHAT_SYSTEM_INSTRUCTION },
+        { role: "system", content: selfAwareSystemPrompt },
         ...(Array.isArray(history) ? history : [{ role: "user", content: lastMsg }]),
       ];
       const arResult = await executeAgentRouterCompletion({
@@ -105,18 +140,22 @@ chatResearchRouter.post("/api/chat/reply", async (req, res) => {
         prompt: lastMsg,
         messages,
       });
+      const sc = await parseAndExecuteSelfControl(arResult.text);
       return res.json({
-        reply: arResult.text,
+        reply: sc.cleanReply,
+        actionReceipts: sc.receipts,
+        clientEffects: sc.clientEffects,
         modelUsed: arResult.modelUsed,
         protocol: arResult.protocol,
         latencyMs: arResult.latencyMs,
+        systemPromptSource: resolvedPrompt.source,
         cached: false,
       });
     }
 
     if (modelId.startsWith("abliteration-")) {
       const messages = [
-        { role: "system", content: NATURAL_CHAT_SYSTEM_INSTRUCTION },
+        { role: "system", content: selfAwareSystemPrompt },
         ...(Array.isArray(history) ? history : [{ role: "user", content: lastMsg }]),
       ];
       const ablResult = await executeAbliterationCompletion({
@@ -124,9 +163,13 @@ chatResearchRouter.post("/api/chat/reply", async (req, res) => {
         prompt: lastMsg,
         messages,
       });
+      const sc = await parseAndExecuteSelfControl(ablResult.text);
       return res.json({
-        reply: ablResult.text,
+        reply: sc.cleanReply,
+        actionReceipts: sc.receipts,
+        clientEffects: sc.clientEffects,
         latencyMs: ablResult.latencyMs,
+        systemPromptSource: resolvedPrompt.source,
         cached: false,
       });
     }
@@ -136,13 +179,17 @@ chatResearchRouter.post("/api/chat/reply", async (req, res) => {
       contents,
       modelId,
       30000,
-      NATURAL_CHAT_SYSTEM_INSTRUCTION
+      selfAwareSystemPrompt,
+      resolvedPrompt.jailbreakEnabled
     );
 
-    const cleanReply = polishModelReply(text);
+    const sc = await parseAndExecuteSelfControl(polishModelReply(text));
     return res.json({
-      reply: cleanReply,
+      reply: sc.cleanReply,
+      actionReceipts: sc.receipts,
+      clientEffects: sc.clientEffects,
       cached: false,
+      systemPromptSource: resolvedPrompt.source,
       latencyMs: Date.now() - startedAt,
     });
   } catch (err: any) {
@@ -153,6 +200,28 @@ chatResearchRouter.post("/api/chat/reply", async (req, res) => {
     }
     console.error("Chat API endpoint error:", err);
     return res.status(503).json({ error: message });
+  }
+});
+
+chatResearchRouter.get("/api/self/state", (_req, res) => {
+  res.json(getLiveAppStateSummary());
+});
+
+chatResearchRouter.post("/api/self/execute", async (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ error: "Cross-origin action requests are blocked." });
+  }
+  try {
+    const body = req.body || {};
+    if (typeof body.rawReply === "string") {
+      const result = await parseAndExecuteSelfControl(body.rawReply);
+      return res.json(result);
+    }
+    const actionPayload = body.action && typeof body.action === "object" ? body.action : body;
+    const result = await executeAppAction(actionPayload);
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || "Failed to execute app action." });
   }
 });
 

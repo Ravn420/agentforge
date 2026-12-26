@@ -9,7 +9,7 @@ export interface ModelCatalogItem {
   name: string;
   provider: string;
   access: string;
-  badge: "Free" | "Hosted" | "Copilot" | "Venice" | "Abliteration" | "AgentRouter";
+  badge: "Free" | "Hosted" | "Copilot" | "Venice" | "Abliteration" | "AgentRouter" | "Local";
 }
 
 export const MODELS: ModelCatalogItem[] = [
@@ -178,6 +178,78 @@ export const CONNECTOR_GROUPS: Array<{
     ],
   },
   {
+    group: "Game & 3D",
+    items: [
+      {
+        name: "Unity",
+        desc: "Builds, live-ops, assets, multiplayer, diagnostics & editor bridge",
+        connected: false,
+        auth: "credentials",
+        hint: "Unity Cloud → Administration → Service Accounts",
+        fields: [
+          { label: "Organization ID" },
+          { label: "Project ID" },
+          { label: "Service Account Key ID" },
+          { label: "Service Account Secret Key", type: "password" },
+        ],
+      },
+      { name: "Unreal Engine", desc: "UE 5.8+ MCP Bridge, Actors, Blueprints, PCG & UAT builds", connected: false, auth: "credentials", hint: "Open Studio for bridge URL & CLI", fields: [{ label: "Unreal MCP Bridge URL" }] },
+      { name: "Godot", desc: "godot-mcp live editor bridge, .tscn scenes & GDScript CLI", connected: false, auth: "credentials", hint: "Open Studio for bridge URL & CLI", fields: [{ label: "Godot MCP Bridge URL" }] },
+      { name: "LDtk & Tiled", desc: "Validate 2D tilemaps, layers, entities & collision grids", connected: true, auth: "apikey", hint: "Built-in validator — click Open Studio" },
+      { name: "Poly Haven", desc: "Free CC0 HDRIs, PBR textures & 3D models (no key)", connected: true, auth: "apikey", hint: "Open public API — click Open Studio" },
+      { name: "Blender", desc: "mcp-for-blender Python bridge, cleanup, rigging & GLB export", connected: false, auth: "credentials", hint: "Open Studio for bridge URL & CLI", fields: [{ label: "Blender MCP Bridge URL" }] },
+      { name: "Houdini", desc: "Procedural HDAs, terrain & biome automation bridge", connected: false, auth: "credentials", hint: "Open Studio for bridge URL & CLI", fields: [{ label: "Houdini Bridge URL" }] },
+      { name: "Meshy", desc: "Text-to-3D & image-to-3D PBR mesh generation API", connected: false, auth: "apikey", hint: "Meshy Dashboard → API Keys", fields: [{ label: "API Key", type: "password" }] },
+      { name: "Tripo", desc: "Fast text/image-to-3D generation, auto-rig & export", connected: false, auth: "apikey", hint: "Tripo Platform → API Keys", fields: [{ label: "API Key", type: "password" }] },
+      { name: "Sketchfab", desc: "3D model web hosting, Data API v3 & glTF downloads", connected: false, auth: "apikey", hint: "Sketchfab Settings → Password & API", fields: [{ label: "API Token", type: "password" }] },
+      { name: "Perforce Helix Core", desc: "Binary asset locking, depots, streams & P4 bridge", connected: false, auth: "credentials", hint: "Open Studio for bridge URL & typemap", fields: [{ label: "P4 Bridge URL" }] },
+    ],
+  },
+  {
+    group: "Game Art & Audio",
+    items: [
+      { name: "Scenario", desc: "Style-consistent AI sprites, textures, props & custom models", connected: false, auth: "credentials", hint: "Scenario → Developer Settings", fields: [{ label: "API Key", type: "password" }, { label: "API Secret", type: "password" }] },
+      { name: "Layer.ai", desc: "Studio art pipelines, layered sprites & consistent tiles", connected: false, auth: "apikey", hint: "Layer.ai Workspace → API Keys", fields: [{ label: "API Key", type: "password" }] },
+      { name: "Aseprite", desc: "Pixel-art spritesheet packing, Lua scripts & batch CLI", connected: false, auth: "credentials", hint: "Open Studio for bridge URL & CLI", fields: [{ label: "Aseprite Bridge URL" }] },
+      { name: "Spine & Rive", desc: "Validate 2D skeletal JSON rigs, bones, slots & animations", connected: true, auth: "apikey", hint: "Built-in validator — click Open Studio" },
+      { name: "ElevenLabs", desc: "NPC voiceover, dialogue TTS & sound effects API", connected: false, auth: "apikey", hint: "ElevenLabs → Profile → API Key", fields: [{ label: "API Key", type: "password" }] },
+      { name: "FMOD & Wwise", desc: "WAAPI live authoring bridge & soundbank build CLI", connected: false, auth: "credentials", hint: "Open Studio for WAAPI URL & CLI", fields: [{ label: "WAAPI HTTP URL" }] },
+      { name: "Suno & Udio", desc: "Thematic cue sheet planner & FFmpeg seamless loop builder", connected: true, auth: "apikey", hint: "Built-in planner — click Open Studio" },
+    ],
+  },
+  {
+    group: "Game Narrative & Planning",
+    items: [
+      { name: "HacknPlan", desc: "Game design docs, milestones, boards & tasks", connected: false, auth: "apikey", hint: "HacknPlan → Account → API Keys", fields: [{ label: "API Key", type: "password" }] },
+      { name: "Miro", desc: "Game-loop boards, sticky notes & level flowcharts", connected: false, auth: "apikey", hint: "Miro Developer Portal → Access Token", fields: [{ label: "Access Token", type: "password" }] },
+      { name: "Machinations", desc: "Economy balance & sink/source curve simulator", connected: true, auth: "apikey", hint: "Built-in simulator — click Open Studio" },
+      { name: "Ink & Twine", desc: "Validate branching dialogue, dead-ends & extract VO/i18n tables", connected: true, auth: "apikey", hint: "Built-in analyzer — click Open Studio" },
+      { name: "Crowdin", desc: "Game localization projects, string tables & translation progress", connected: false, auth: "apikey", hint: "Crowdin → Account Settings → API", fields: [{ label: "Personal Access Token", type: "password" }] },
+      { name: "Lokalise", desc: "Multi-language string keys, glossaries & release sync", connected: false, auth: "apikey", hint: "Lokalise → Profile → API Tokens", fields: [{ label: "API Token", type: "password" }] },
+    ],
+  },
+  {
+    group: "Game Backend & Shipping",
+    items: [
+      { name: "PlayFab", desc: "Title data, player profiles, CloudScript, economy & leaderboards", connected: false, auth: "credentials", hint: "PlayFab → Title Settings → Secret Keys", fields: [{ label: "Title ID" }, { label: "Developer Secret Key", type: "password" }] },
+      { name: "Epic Online Services", desc: "Crossplay auth, OAuth2 token exchange, lobbies & sanctions", connected: false, auth: "credentials", hint: "Epic Dev Portal → Clients", fields: [{ label: "Deployment ID" }, { label: "Client ID" }, { label: "Client Secret", type: "password" }] },
+      { name: "Nakama", desc: "Open-source multiplayer server, storage, leaderboards & RPCs", connected: false, auth: "credentials", hint: "Heroic Cloud or self-hosted Nakama", fields: [{ label: "Nakama Server URL" }, { label: "HTTP Key", type: "password" }] },
+      { name: "Photon", desc: "Fusion/Quantum realtime config & Custom Auth/Webhook scaffolding", connected: false, auth: "credentials", hint: "Photon Engine Dashboard", fields: [{ label: "Photon App ID" }] },
+      { name: "Codemagic", desc: "Cloud Unity/iOS/Android/Steam build runners & release triggers", connected: false, auth: "apikey", hint: "Codemagic → Integrations → API Token", fields: [{ label: "API Token", type: "password" }] },
+      { name: "GameCI", desc: "Generate Dockerized Unity/Godot GitHub Actions CI workflows", connected: true, auth: "apikey", hint: "Built-in generator — click Open Studio" },
+      { name: "Backtrace", desc: "Game crash grouping, hangs, ANRs & minidump queries", connected: false, auth: "credentials", hint: "Backtrace → Project Settings → API Tokens", fields: [{ label: "Backtrace Universe URL" }, { label: "Project Name" }, { label: "Query Token", type: "password" }] },
+      { name: "BugSplat", desc: "Native C++/C#/IL2CPP/mobile crash reports & stack traces", connected: false, auth: "credentials", hint: "BugSplat → Settings → API Credentials", fields: [{ label: "Database Name" }, { label: "Client ID" }, { label: "Client Secret", type: "password" }] },
+      { name: "Steamworks", desc: "Live player counts, reviews, achievements, news & SteamCMD", connected: true, auth: "apikey", hint: "Public stats work without a key; add Publisher Key in Studio" },
+      { name: "Itch.io", desc: "Published games, builds, jam distribution & Butler CLI", connected: false, auth: "apikey", hint: "Itch.io → Developer → API Keys", fields: [{ label: "API Key", type: "password" }] },
+      { name: "Google Play", desc: "Android tracks, reviews, IAPs & Play Games Publishing API", connected: false, auth: "credentials", hint: "Open Studio for Service Account JSON (RS256 JWT)", fields: [{ label: "Android Package Name" }, { label: "Service Account JSON Key", type: "password" }] },
+      { name: "App Store Connect", desc: "iOS TestFlight builds, review status & ES256 JWT API", connected: false, auth: "credentials", hint: "Open Studio for .p8 Private Key (ES256 JWT)", fields: [{ label: "Issuer ID" }, { label: "Key ID" }, { label: ".p8 Private Key (PEM)", type: "password" }] },
+      { name: "Mod.io", desc: "Cross-platform UGC mods, files, ratings & creator publishing", connected: false, auth: "credentials", hint: "Mod.io → Account → API Access", fields: [{ label: "Game ID" }, { label: "Access Token", type: "password" }] },
+      { name: "CurseForge", desc: "Mod catalog search, files, versions & download analytics", connected: false, auth: "credentials", hint: "CurseForge for Studios → API Keys", fields: [{ label: "Game ID" }, { label: "API Key", type: "password" }] },
+      { name: "GameAnalytics", desc: "HMAC-SHA256 signed event ingest & retention metrics", connected: false, auth: "credentials", hint: "GameAnalytics → Game Settings", fields: [{ label: "Game Key" }, { label: "Secret Key", type: "password" }] },
+      { name: "RevenueCat", desc: "Cross-platform IAP, subscriptions, entitlements & receipts", connected: false, auth: "apikey", hint: "RevenueCat → Project Settings → API Keys", fields: [{ label: "Secret/Public API Key", type: "password" }] },
+    ],
+  },
+  {
     group: "Business & commerce",
     items: [
       { name: "Stripe", desc: "Payments & invoices", connected: false, auth: "apikey", hint: "Developers → API keys", fields: [{ label: "Secret key (sk_live_…)", type: "password" }] },
@@ -209,6 +281,17 @@ export const CONNECTOR_GROUPS: Array<{
       { name: "Kagi", desc: "Premium search", connected: false, auth: "apikey", hint: "kagi.com → API", fields: [{ label: "API token", type: "password" }] },
       { name: "PubMed", desc: "Biomedical literature", connected: false, auth: "apikey", hint: "ncbi.nlm.nih.gov → API key", fields: [{ label: "API key" }] },
       { name: "arXiv", desc: "Preprint papers", connected: false, auth: "oauth" },
+    ],
+  },
+  {
+    group: "AI Markets & Agents",
+    items: [
+      {
+        name: "Finch Market",
+        desc: "Autonomous agent, skill & USDC bounty marketplace (Remote MCP)",
+        connected: false,
+        auth: "oauth",
+      },
     ],
   },
 ];

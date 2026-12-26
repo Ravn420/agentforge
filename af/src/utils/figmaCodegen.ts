@@ -202,7 +202,13 @@ function renderNodeToReactJsx(
   }
 
   if (node.clipsContent) classes.push("overflow-hidden");
-  if (fill?.type === "GRADIENT_LINEAR" && bgFull && bgFull !== "transparent") {
+  if (fill?.type === "IMAGE" && fill.imageUrl) {
+    if (bgCss && bgCss !== "transparent") styleProps.backgroundColor = bgCss;
+    styleProps.backgroundImage = `url("${fill.imageUrl}")`;
+    styleProps.backgroundSize = fill.imageFit || "cover";
+    styleProps.backgroundPosition = "center";
+    styleProps.backgroundRepeat = "no-repeat";
+  } else if (fill?.type === "GRADIENT_LINEAR" && bgFull && bgFull !== "transparent") {
     styleProps.background = bgFull;
   } else if (bgCss && bgCss !== "transparent") {
     styleProps.backgroundColor = bgCss;
@@ -398,7 +404,13 @@ function renderNodeToHtml(
     )}px ${Math.round(bottomLeft)}px`;
   } else if (node.cornerRadius) styles["border-radius"] = `${Math.round(node.cornerRadius)}px`;
   if (node.clipsContent) styles.overflow = "hidden";
-  if (fill?.type === "GRADIENT_LINEAR" && bgFull && bgFull !== "transparent") {
+  if (fill?.type === "IMAGE" && fill.imageUrl) {
+    if (bgCss && bgCss !== "transparent") styles["background-color"] = bgCss;
+    styles["background-image"] = `url('${fill.imageUrl.replace(/'/g, "%27")}')`;
+    styles["background-size"] = fill.imageFit || "cover";
+    styles["background-position"] = "center";
+    styles["background-repeat"] = "no-repeat";
+  } else if (fill?.type === "GRADIENT_LINEAR" && bgFull && bgFull !== "transparent") {
     styles.background = bgFull;
   } else if (bgCss && bgCss !== "transparent") {
     styles["background-color"] = bgCss;

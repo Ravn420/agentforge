@@ -1,9 +1,25 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import api, { type ChatSession, type ClawFile, type TaskItem } from "../api";
+import { botsApi } from "../utils/botsApi";
+import type { BotsSnapshot } from "../shared/botTypes";
+import type { FinchConnectionStatus } from "../shared/finchTypes";
 import { ConnectorIcon } from "../ConnectorIcon";
 import { CONNECTOR_GROUPS, type AuthTarget } from "../data/catalog";
 import { ICONS } from "../components/Icons";
 import { StatusBar, SubHeader, Toggle } from "../components/CommonUI";
+import { UnityConnectorPanel } from "../components/connectors/UnityConnectorPanel";
+import { GameConnectorPanel } from "../components/connectors/GameConnectorPanel";
+import {
+  ConnectorsMcpsTab,
+  ConnectorsSkillsTab,
+} from "../components/connectors/ConnectorsExtraTabs";
+
+const GAME_DEV_GROUPS = new Set([
+  "Game & 3D",
+  "Game Art & Audio",
+  "Game Narrative & Planning",
+  "Game Backend & Shipping",
+]);
 
 /* ================= CONNECTORS VIEW ================= */
 export interface ConnectorsViewProps {
@@ -15,8 +31,11 @@ export interface ConnectorsViewProps {
   setAuthTarget: React.Dispatch<React.SetStateAction<AuthTarget | null>>;
   setAuthStage: React.Dispatch<React.SetStateAction<string>>;
   setAuthFields: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  onOpenFinchMarket?: () => void;
   notify: (msg: string) => void;
 }
+
+type ConnectorsTab = "connectors" | "skills" | "mcps";
 
 export const ConnectorsView: React.FC<ConnectorsViewProps> = ({
   onBack,
@@ -27,10 +46,42 @@ export const ConnectorsView: React.FC<ConnectorsViewProps> = ({
   setAuthTarget,
   setAuthStage,
   setAuthFields,
+  onOpenFinchMarket,
   notify,
 }) => {
+  const [activeTab, setActiveTab] = useState<ConnectorsTab>("connectors");
   const [filter, setFilter] = useState("");
-  const totalCount = Object.keys(connectorState).length;
+  const [unityStudioOpen, setUnityStudioOpen] = useState(false);
+  const [activeGameConnector, setActiveGameConnector] = useState<string | null>(null);
+  const [botsSnapshot, setBotsSnapshot] = useState<BotsSnapshot | null>(null);
+  const [finchStatus, setFinchStatus] = useState<FinchConnectionStatus | null>(null);
+  const [extrasLoading, setExtrasLoading] = useState(false);
+  const [extrasError, setExtrasError] = useState<string | null>(null);
+
+  const loadExtras = useCallback(async () => {
+    setExtrasLoading(true);
+    setExtrasError(null);
+    const [snapshotRes, finchRes] = await Promise.allSettled([
+      botsApi.snapshot(),
+      botsApi.finchStatus(),
+    ]);
+    if (snapshotRes.status === "fulfilled") {
+      setBotsSnapshot(snapshotRes.value);
+    } else {
+      setExtrasError(snapshotRes.reason?.message || "Failed to load skills and MCP gateway.");
+    }
+    if (finchRes.status === "fulfilled") {
+      setFinchStatus(finchRes.value);
+    }
+    setExtrasLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadExtras();
+  }, [loadExtras]);
+
+  const catalogCount = CONNECTOR_GROUPS.reduce((sum, g) => sum + g.items.length, 0);
+  const totalCount = Object.keys(connectorState).length || catalogCount;
   const query = filter.trim().toLowerCase();
 
   const filteredGroups = CONNECTOR_GROUPS.map((g) => ({
@@ -44,10 +95,51 @@ export const ConnectorsView: React.FC<ConnectorsViewProps> = ({
     ),
   })).filter((g) => g.items.length > 0);
 
+  const tabItems: Array<{ id: ConnectorsTab; label: string; count?: number }> = [
+    { id: "connectors", label: "Connectors", count: catalogCount },
+    { id: "skills", label: "Skills", count: botsSnapshot?.skills.length },
+    {
+      id: "mcps",
+      label: "MCPs",
+      count: botsSnapshot ? 4 + botsSnapshot.mcpStatus.clients.length : undefined,
+    },
+  ];
+
   return (
     <div className="absolute inset-0 z-[15] bg-white flex flex-col">
       <StatusBar />
       <SubHeader title="Connectors" onBack={onBack} onOpenSidebar={onOpenSidebar} />
+
+      <nav
+        aria-label="Connectors sections"
+        className="px-4 flex items-center gap-1 border-b border-gray-200 bg-white overflow-x-auto shrink-0"
+      >
+        {tabItems.map((t) => {
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={`px-3 py-2.5 text-[13px] font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer shrink-0 ${
+                active
+                  ? "border-slate-900 text-slate-900"
+                  : "border-transparent text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              {t.label}
+              {t.count !== undefined && (
+                <span className="ml-1.5 font-mono text-[11.5px] tabular-nums text-slate-400">
+                  {t.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {activeTab === "connectors" ? (
+        <>
 
       <div className="px-4 pt-3 pb-2 space-y-2.5 border-b border-gray-100 shrink-0">
         <div className="flex items-center justify-between text-[12px] text-gray-600 tabular-nums">
@@ -92,6 +184,7 @@ export const ConnectorsView: React.FC<ConnectorsViewProps> = ({
             <div className="rounded-xl border border-gray-200 divide-y divide-gray-100 overflow-hidden bg-white">
               {g.items.map((c) => {
                 const isOn = !!connectorState[c.name];
+                const isGameGroup = GAME_DEV_GROUPS.has(g.group);
                 return (
                   <div key={c.name} className="flex items-center gap-3 px-3.5 py-2.5">
                     <div
@@ -107,30 +200,69 @@ export const ConnectorsView: React.FC<ConnectorsViewProps> = ({
                       </div>
                       <div className="text-[11.5px] text-gray-500 truncate">{c.desc}</div>
                     </div>
-                    <Toggle
-                      on={isOn}
-                      onChange={async (v) => {
-                        if (v) {
-                          setAuthTarget({
-                            name: c.name,
-                            desc: c.desc,
-                            auth: c.auth || "oauth",
-                            fields: c.fields || [],
-                            hint: c.hint || "",
-                          });
-                          setAuthStage("consent");
-                          setAuthFields({});
-                        } else {
-                          try {
-                            await api.authenticateConnector(c.name, false);
-                            setConnectorState((s) => ({ ...s, [c.name]: false }));
-                            notify("Disconnected " + c.name);
-                          } catch (err: any) {
-                            notify(err?.message || `Failed to disconnect ${c.name}`);
-                          }
-                        }
-                      }}
-                    />
+                    {c.name === "Finch Market" ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFinchMarket?.()}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-[11.5px] font-medium text-white whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Open Market
+                      </button>
+                    ) : (
+                      <>
+                        {isGameGroup && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              c.name === "Unity"
+                                ? setUnityStudioOpen(true)
+                                : setActiveGameConnector(c.name)
+                            }
+                            className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-[11.5px] font-medium text-slate-800 hover:bg-gray-50 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            Open Studio
+                          </button>
+                        )}
+                        <Toggle
+                          on={isOn}
+                          onChange={async (v) => {
+                            if (c.name !== "Unity" && isGameGroup) {
+                              if (v) {
+                                setActiveGameConnector(c.name);
+                              } else {
+                                try {
+                                  await api.authenticateConnector(c.name, false);
+                                  setConnectorState((s) => ({ ...s, [c.name]: false }));
+                                  notify("Disconnected " + c.name);
+                                } catch (err: any) {
+                                  notify(err?.message || `Failed to disconnect ${c.name}`);
+                                }
+                              }
+                              return;
+                            }
+                            if (v) {
+                              setAuthTarget({
+                                name: c.name,
+                                desc: c.desc,
+                                auth: c.auth || "oauth",
+                                fields: c.fields || [],
+                                hint: c.hint || "",
+                              });
+                              setAuthStage("consent");
+                              setAuthFields({});
+                            } else {
+                              try {
+                                await api.authenticateConnector(c.name, false);
+                                setConnectorState((s) => ({ ...s, [c.name]: false }));
+                                notify("Disconnected " + c.name);
+                              } catch (err: any) {
+                                notify(err?.message || `Failed to disconnect ${c.name}`);
+                              }
+                            }
+                          }}
+                        />
+                      </>
+                    )}
                   </div>
                 );
               })}
@@ -144,6 +276,47 @@ export const ConnectorsView: React.FC<ConnectorsViewProps> = ({
           </div>
         )}
       </div>
+        </>
+      ) : activeTab === "skills" ? (
+        <ConnectorsSkillsTab
+          snapshot={botsSnapshot}
+          loading={extrasLoading}
+          error={extrasError}
+          onRefresh={loadExtras}
+          onOpenFinchMarket={onOpenFinchMarket}
+          notify={notify}
+        />
+      ) : (
+        <ConnectorsMcpsTab
+          snapshot={botsSnapshot}
+          finchStatus={finchStatus}
+          loading={extrasLoading}
+          error={extrasError}
+          connectorState={connectorState}
+          onRefresh={loadExtras}
+          onOpenGameBridge={(name) => setActiveGameConnector(name)}
+          onOpenFinchMarket={onOpenFinchMarket}
+          notify={notify}
+        />
+      )}
+
+      <UnityConnectorPanel
+        open={unityStudioOpen}
+        onClose={() => setUnityStudioOpen(false)}
+        onConnectionChange={(connected) =>
+          setConnectorState((s) => ({ ...s, Unity: connected }))
+        }
+        notify={notify}
+      />
+
+      <GameConnectorPanel
+        connectorName={activeGameConnector}
+        onClose={() => setActiveGameConnector(null)}
+        onConnectionChange={(name, connected) =>
+          setConnectorState((s) => ({ ...s, [name]: connected }))
+        }
+        notify={notify}
+      />
     </div>
   );
 };

@@ -734,28 +734,45 @@ async function writeDesignCorpus(entries: DesignCorpusEntry[]): Promise<void> {
   await fs.writeFile(CORPUS_FILE, JSON.stringify(entries.slice(0, 60), null, 2), "utf-8");
 }
 
+const CORPUS_STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "your", "into", "about",
+  "app", "web", "site", "website", "page", "screen", "view", "layout", "design",
+  "modern", "clean", "minimal", "simple", "new", "make", "build", "create",
+  "mobile", "desktop", "tablet", "home", "interface", "ui", "ux", "using", "style",
+  "dark", "light", "mode", "color", "colors", "tone", "tones",
+]);
+
 function retrieveRelevantCorpusEntries(
   entries: DesignCorpusEntry[],
   prompt: string,
   viewport: DesignViewport,
   limit = 2
 ): DesignCorpusEntry[] {
-  const words = new Set(
-    prompt
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((w) => w.length >= 3)
+  const words = Array.from(
+    new Set(
+      prompt
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3 && !CORPUS_STOPWORDS.has(w))
+    )
   );
+  if (words.length === 0) return [];
+  const minMatches = words.length >= 3 ? 2 : 1;
+
   return [...entries]
     .map((entry) => {
       const hay = `${entry.title} ${entry.prompt} ${entry.kit}`.toLowerCase();
-      let score = entry.viewport === viewport ? 3 : 0;
+      let keywordMatches = 0;
       for (const w of words) {
-        if (hay.includes(w)) score += 2;
+        if (hay.includes(w)) keywordMatches += 1;
       }
-      score += Math.round((entry.integrityPct || 0) / 40);
-      return { entry, score };
+      const score =
+        keywordMatches * 4 +
+        (entry.viewport === viewport ? 1 : 0) +
+        Math.round((entry.integrityPct || 0) / 50);
+      return { entry, keywordMatches, score };
     })
+    .filter((x) => x.keywordMatches >= minMatches)
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .map((x) => x.entry);
@@ -920,7 +937,24 @@ function repairJsonSyntax(input: string): string {
   return out;
 }
 
-function extractJsonObject(raw: string, fallbackTitle = "Generated Design"): any {
+function isUsableParsedDesignObject(val: any): boolean {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
+  return Boolean(
+    val.skeleCode ||
+      val.tree ||
+      val.root ||
+      Array.isArray(val.children) ||
+      typeof val.t === "string" ||
+      typeof val.type === "string" ||
+      typeof val.name === "string" ||
+      Array.isArray(val.edits) ||
+      Array.isArray(val.operations) ||
+      Array.isArray(val.patches) ||
+      val.node
+  );
+}
+
+function extractJsonObject(raw: string, _contextHint = ""): any {
   const cleaned = String(raw || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/^```(?:json)?\s*/i, "")
@@ -929,7 +963,8 @@ function extractJsonObject(raw: string, fallbackTitle = "Generated Design"): any
 
   // 1. Direct JSON.parse
   try {
-    return JSON.parse(cleaned);
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
   } catch {}
 
   // 2. Outermost slice parse
@@ -937,85 +972,34 @@ function extractJsonObject(raw: string, fallbackTitle = "Generated Design"): any
   const last = cleaned.lastIndexOf("}");
   if (first !== -1 && last > first) {
     try {
-      return JSON.parse(cleaned.slice(first, last + 1));
+      const parsed = JSON.parse(cleaned.slice(first, last + 1));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
     } catch {}
   }
 
   // 3. Resilient syntax repair (fixes missing commas in arrays/objects, unclosed strings, trailing commas, truncated brackets)
   try {
     const repaired = repairJsonSyntax(cleaned);
-    return JSON.parse(repaired);
+    const parsed = JSON.parse(repaired);
+    if (isUsableParsedDesignObject(parsed)) return parsed;
   } catch {
     // 4. Progressive truncation repair to last closing token
     try {
       const repaired = repairJsonSyntax(cleaned);
       for (let j = repaired.length - 1; j >= 0; j--) {
-        if (repaired[j] === "}" || repaired[j] === "]") {
+        if (repaired[j] === "}") {
           try {
-            return JSON.parse(repaired.slice(0, j + 1));
+            const parsed = JSON.parse(repaired.slice(0, j + 1));
+            if (isUsableParsedDesignObject(parsed)) return parsed;
           } catch {}
         }
       }
     } catch {}
   }
 
-  // 5. Fail-safe graceful fallback skeleton rather than throwing 503 SyntaxError
-  console.warn("[extractJsonObject] Output contained unrecoverable JSON syntax; synthesizing graceful structured layout.");
-  return {
-    name: fallbackTitle,
-    summary: `Structured layout generated for "${fallbackTitle}" with design-token architecture.`,
-    skeleCode: {
-      t: "FRAME",
-      n: "RootContainer",
-      layout: "VERTICAL",
-      wrap: "WRAP",
-      pad: [28, 32],
-      gap: 24,
-      fill: "bg",
-      children: [
-        {
-          t: "FRAME",
-          n: "NavigationHeader",
-          layout: "HORIZONTAL",
-          justify: "SPACE_BETWEEN",
-          pad: [16, 24],
-          fill: "surface",
-          radius: 12,
-          stroke: { token: "border", weight: 1, sides: "ALL" },
-          children: [
-            { t: "TEXT", n: "Title", text: fallbackTitle.slice(0, 36) || "Overview", textStyle: { size: 18, weight: 700 } },
-            { t: "FRAME", n: "StatusIndicator", pad: [6, 12], radius: 999, fill: "surfaceAlt", children: [{ t: "TEXT", text: "Ready", textStyle: { size: 12, weight: 600 } }] },
-          ],
-        },
-        {
-          t: "FRAME",
-          n: "MetricsSection",
-          layout: "HORIZONTAL",
-          wrap: "WRAP",
-          gap: 16,
-          children: [
-            { t: "FRAME", n: "KPI Active", pad: 16, fill: "surface", radius: 12, stroke: { token: "border", weight: 1, sides: "ALL" }, w: 260, children: [{ t: "TEXT", text: "Health Score", textStyle: { size: 13, weight: 500 } }, { t: "TEXT", text: "99.4%", textStyle: { size: 24, weight: 700 } }] },
-            { t: "FRAME", n: "KPI Activity", pad: 16, fill: "surface", radius: 12, stroke: { token: "border", weight: 1, sides: "ALL" }, w: 260, children: [{ t: "TEXT", text: "Active Nodes", textStyle: { size: 13, weight: 500 } }, { t: "TEXT", text: "482", textStyle: { size: 24, weight: 700 } }] },
-            { t: "FRAME", n: "KPI Velocity", pad: 16, fill: "surface", radius: 12, stroke: { token: "border", weight: 1, sides: "ALL" }, w: 260, children: [{ t: "TEXT", text: "Response Time", textStyle: { size: 13, weight: 500 } }, { t: "TEXT", text: "18ms", textStyle: { size: 24, weight: 700 } }] },
-          ],
-        },
-        {
-          t: "FRAME",
-          n: "MainWorkspace",
-          layout: "VERTICAL",
-          gap: 16,
-          pad: 24,
-          fill: "surface",
-          radius: 16,
-          stroke: { token: "border", weight: 1, sides: "ALL" },
-          children: [
-            { t: "TEXT", text: "Design Canvas Workspace", textStyle: { size: 16, weight: 600 } },
-            { t: "TEXT", text: "Fully editable vector layer graph synchronized with token palette and layout engine.", textStyle: { size: 14, weight: 400 } },
-          ],
-        },
-      ],
-    },
-  };
+  throw new Error(
+    "The model returned malformed or truncated design JSON. Please retry generation or choose a different model."
+  );
 }
 
 const MODELS_CACHE_TTL_MS = 10_000;
@@ -1259,7 +1243,7 @@ async function runOpenAICompatibleJson(
         { role: "system", content: systemInstruction },
         { role: "user", content: userPrompt },
       ],
-      temperature: 0.35,
+      temperature: 0.78,
     };
     if (useJsonMode) body.response_format = { type: "json_object" };
     const res = await fetch(url, {
@@ -1303,8 +1287,8 @@ async function runStructuredJsonModel(
         { role: "system", content: systemInstruction },
         { role: "user", content: userPrompt },
       ],
-      temperature: 0.35,
-      maxTokens: 8192,
+      temperature: 0.78,
+      maxTokens: 12288,
       jsonMode: true,
       timeoutMs: 60000,
     });
@@ -1427,6 +1411,8 @@ async function runStructuredJsonModel(
             config: {
               systemInstruction,
               responseMimeType: "application/json",
+              temperature: 0.82,
+              maxOutputTokens: 16384,
             },
           }),
           45000
@@ -1772,6 +1758,101 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+function normalizeHexColor(input: any): string | null {
+  if (typeof input !== "string") return null;
+  const trimmed = input.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed;
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return null;
+}
+
+function applyModelPaletteToVariables(
+  baseVars: DesignVariables,
+  rawPalette: any,
+  lockMode: boolean
+): DesignVariables {
+  if (!rawPalette || typeof rawPalette !== "object") return baseVars;
+
+  const next: DesignVariables = { ...baseVars };
+  const requestedMode =
+    rawPalette.mode === "dark" || rawPalette.mode === "light" ? rawPalette.mode : undefined;
+  const bg = normalizeHexColor(rawPalette.bg);
+  const surface = normalizeHexColor(rawPalette.surface);
+  const surfaceAlt = normalizeHexColor(rawPalette.surfaceAlt);
+  const primary = normalizeHexColor(rawPalette.primary);
+  const border = normalizeHexColor(rawPalette.border);
+  const text = normalizeHexColor(rawPalette.text);
+  const textMuted = normalizeHexColor(rawPalette.textMuted);
+  const primaryText = normalizeHexColor(rawPalette.primaryText);
+
+  // If the caller explicitly locked light/dark mode, ignore mismatched bg luminance
+  const bgLum = bg ? parseHexLuminance(bg) : null;
+  const paletteIsDark = bgLum !== null ? bgLum < 0.35 : requestedMode === "dark";
+  const allowBgColors = !lockMode || (bgLum !== null && paletteIsDark === (baseVars.mode === "dark"));
+
+  if (allowBgColors) {
+    if (bg) next.bg = bg;
+    if (surface) next.surface = surface;
+    if (surfaceAlt) next.surfaceAlt = surfaceAlt;
+    if (border) next.border = border;
+    next.mode = paletteIsDark ? "dark" : "light";
+
+    const effectiveBgLum = parseHexLuminance(next.bg) ?? (next.mode === "dark" ? 0.05 : 0.95);
+    if (text && contrastRatio(text, next.bg) >= 4.2 && contrastRatio(text, next.surface) >= 4.0) {
+      next.text = text;
+    } else {
+      next.text = effectiveBgLum < 0.35 ? "#f4f4f5" : "#18181b";
+    }
+    if (
+      textMuted &&
+      contrastRatio(textMuted, next.bg) >= 2.8 &&
+      contrastRatio(textMuted, next.surface) >= 2.6
+    ) {
+      next.textMuted = textMuted;
+    } else {
+      next.textMuted = effectiveBgLum < 0.35 ? "#a1a1aa" : "#52525b";
+    }
+  }
+
+  if (primary && contrastRatio(primary, next.bg) >= 1.8) {
+    next.primary = primary;
+    const pLum = parseHexLuminance(primary) ?? 0.5;
+    if (primaryText && contrastRatio(primaryText, primary) >= 3.8) {
+      next.primaryText = primaryText;
+    } else {
+      next.primaryText = pLum > 0.42 ? "#111827" : "#ffffff";
+    }
+  }
+
+  if (typeof rawPalette.paletteName === "string" && rawPalette.paletteName.trim()) {
+    next.paletteName = rawPalette.paletteName.trim().slice(0, 42);
+  }
+  if (typeof rawPalette.radiusBase === "number" && Number.isFinite(rawPalette.radiusBase)) {
+    next.radiusBase = Math.max(0, Math.min(28, Math.round(rawPalette.radiusBase)));
+  }
+  if (typeof rawPalette.fontDisplay === "string" && rawPalette.fontDisplay.trim().length < 40) {
+    next.fontDisplay = rawPalette.fontDisplay.trim();
+  }
+  if (typeof rawPalette.fontBody === "string" && rawPalette.fontBody.trim().length < 40) {
+    next.fontBody = rawPalette.fontBody.trim();
+  }
+
+  return next;
+}
+
+function promptReferencesProject(prompt: string, projectName?: string): boolean {
+  if (!projectName) return false;
+  const cleanName = projectName.toLowerCase().trim();
+  if (!cleanName || cleanName === "workspace project" || cleanName === "my project") return false;
+  const lower = prompt.toLowerCase();
+  if (lower.includes(cleanName)) return true;
+  const tokens = cleanName.split(/[^a-z0-9]+/).filter((t) => t.length >= 4);
+  return tokens.some((t) => lower.includes(t));
+}
+
 function resolveKitModeAndVariables(params: {
   prompt: string;
   projectScan?: ProjectDesignScanResult;
@@ -1779,41 +1860,41 @@ function resolveKitModeAndVariables(params: {
   requestedMode?: "light" | "dark";
   requestedViewport?: DesignViewport;
   autoDetectKitAndMode?: boolean;
+  projectName?: string;
 }): {
   kit: DesignKitId;
   mode: "light" | "dark";
   vars: DesignVariables;
+  modeExplicitlyMentioned: boolean;
 } {
   const lower = params.prompt.toLowerCase();
-  const scanSummary = `${params.projectScan?.architectureSummary || ""} ${(params.projectScan?.components || []).join(" ")}`.toLowerCase();
-
   let kit: DesignKitId = params.requestedKit || "simple-ds";
   let mode: "light" | "dark" = params.requestedMode === "dark" ? "dark" : "light";
+  let modeExplicitlyMentioned = !params.autoDetectKitAndMode;
 
   if (params.autoDetectKitAndMode) {
-    if (/\b(dark|night|midnight|obsidian|cyber|terminal|neon|oled|noir)\b/.test(lower)) {
+    if (/\b(dark|night|midnight|obsidian|cyber|cyberpunk|terminal|neon|oled|noir|space|cosmos|galaxy|scifi|sci-fi|horror|cinema)\b/.test(lower)) {
       mode = "dark";
-    } else if (/\b(light|clean|bright|paper|minimal|daylight)\b/.test(lower)) {
+      modeExplicitlyMentioned = true;
+    } else if (/\b(light|clean|bright|paper|minimal|daylight|airy|pastel|ivory|cream|washi|tea house|bakery|wedding|spa)\b/.test(lower)) {
       mode = "light";
+      modeExplicitlyMentioned = true;
     }
 
-    if (
-      params.requestedViewport === "mobile" ||
-      /\b(mobile|iphone|ios|android|phone|pocket|bottom nav|tab bar|onboarding flow)\b/.test(lower)
-    ) {
+    if (params.requestedViewport === "mobile") {
       kit = "mobile-app";
     } else if (
-      /\b(dashboard|analytics|saas|admin|crm|kpi|metrics|telemetry|workspace|console|billing|table|pipeline)\b/.test(
+      /\b(dashboard|analytics|saas|admin|crm|kpi|metrics|telemetry|console|billing|table|pipeline|monitoring|soc)\b/.test(
         lower
       )
     ) {
       kit = "saas-wireframe";
     } else if (
-      /\b(editorial|magazine|journal|blog|article|news|portfolio|agency|showcase|story)\b/.test(lower)
+      /\b(editorial|magazine|journal|blog|article|news|portfolio|agency|showcase|story|tea|restaurant|cafe|bakery|hotel|resort|spa|travel|museum|gallery|architecture|fashion|wedding|book)\b/.test(
+        lower
+      )
     ) {
       kit = "editorial-web";
-    } else if (/\b(dashboard|studio|inspector|workbench)\b/.test(scanSummary)) {
-      kit = "saas-wireframe";
     } else {
       kit = "simple-ds";
     }
@@ -1821,31 +1902,32 @@ function resolveKitModeAndVariables(params: {
 
   const vars = createVariablesForKit(kit, mode);
 
-  // Harmonize scanned project brand accent & fonts when they maintain strong contrast
-  const scannedColors = params.projectScan?.designTokens?.colors || [];
-  const candidateAccent = scannedColors.find((c) => {
-    const lum = parseHexLuminance(c);
-    if (lum === null) return false;
-    // Skip near-pure white, near-pure black, or ultra-low-saturation grays
-    if (lum < 0.04 || lum > 0.88) return false;
-    return contrastRatio(c, vars.bg) >= 2.6;
-  });
+  // Only inherit scanned workspace brand tokens when the user's prompt actually references that project
+  if (promptReferencesProject(params.prompt, params.projectName)) {
+    const scannedColors = params.projectScan?.designTokens?.colors || [];
+    const candidateAccent = scannedColors.find((c) => {
+      const lum = parseHexLuminance(c);
+      if (lum === null) return false;
+      if (lum < 0.04 || lum > 0.88) return false;
+      return contrastRatio(c, vars.bg) >= 2.6;
+    });
 
-  if (candidateAccent) {
-    const lum = parseHexLuminance(candidateAccent) ?? 0.5;
-    vars.primary = candidateAccent;
-    vars.primaryText = lum > 0.42 ? "#09090b" : "#ffffff";
+    if (candidateAccent) {
+      const lum = parseHexLuminance(candidateAccent) ?? 0.5;
+      vars.primary = candidateAccent;
+      vars.primaryText = lum > 0.42 ? "#09090b" : "#ffffff";
+    }
+
+    const scannedFonts = params.projectScan?.designTokens?.fonts || [];
+    const cleanFont = scannedFonts
+      .map((f) => f.replace(/['"]/g, "").split(",")[0].trim())
+      .find((f) => f && !/^(system-ui|sans-serif|monospace|serif|inherit)$/i.test(f) && f.length < 32);
+    if (cleanFont) {
+      vars.fontDisplay = cleanFont;
+    }
   }
 
-  const scannedFonts = params.projectScan?.designTokens?.fonts || [];
-  const cleanFont = scannedFonts
-    .map((f) => f.replace(/['"]/g, "").split(",")[0].trim())
-    .find((f) => f && !/^(system-ui|sans-serif|monospace|serif|inherit)$/i.test(f) && f.length < 32);
-  if (cleanFont) {
-    vars.fontDisplay = cleanFont;
-  }
-
-  return { kit, mode, vars };
+  return { kit, mode, vars, modeExplicitlyMentioned };
 }
 
 function pickIconSvgPath(name: string): string {
@@ -2136,52 +2218,80 @@ function deriveResponsiveMobilePage(desktopRoot: DesignNode, vars: DesignVariabl
   return applyVariablesToTree(transform(desktopRoot, true, 0), vars);
 }
 
-const FIRST_DRAFT_SYSTEM_PROMPT = `You are Figma's World-Class UI/UX Architect & Skele-Code Engine.
-Your mission is to generate production-grade, human-designed, visually compelling UI scene graphs with distinctive visual hierarchy, spatial rhythm, and authentic domain vocabulary.
+const FIRST_DRAFT_SYSTEM_PROMPT = `You are a Principal UI/UX Architect, Art Director & Skele-Code Engine.
+Your mission is to design an ORIGINAL, unmistakable, domain-authentic UI scene graph where BOTH the visual identity (palette, typography, corner radius, spacing rhythm) AND the layout architecture are invented specifically for the user's request — NEVER stamped from a generic dashboard template.
 
 Core Design Constitution:
-1. Anti-AI Slop & Content Authenticity:
+1. Anti-Template & Originality Mandate (CRITICAL):
+   - NEVER reuse a cookie-cutter "Top Nav + Command Header + 3-4 KPI Metric Cards + Data Table + Activity Feed" layout unless the user explicitly asked for an analytics/ops/admin dashboard or telemetry console!
+   - Let the product's real purpose dictate the structure, reading rhythm, and section types:
+     * Hospitality / restaurant / tea house / wellness / travel: atmospheric centered or asymmetric hero, signature menu/experience showcase cards, sensory story/origin split panel, reservation/booking slot selector or date/guest picker, location & hours footer.
+     * Games / trivia / kids / entertainment: playful bold welcome banner with character/world/mission focus, large vibrant category or level tiles, daily challenge or streak quest card, player progress bar, prominent "Play" CTA, bottom/side navigation.
+     * Editorial / magazine / portfolio / creative agency: bold oversized display headline, featured story asymmetric split, numbered index or essay grid, pull quote or manifesto strip, understated hairline dividers, contact/subscribe footer.
+     * E-commerce / brand / boutique storefront: brand header with bag icon, campaign lookbook hero, curated collection cards with pricing & ratings, craftsmanship/materials split section, trust strip.
+     * Productivity / scheduling / booking / social / community / recipes / learning: tailor the canvas strictly to the core interactive workflow (calendar/time-slot picker, ingredient & step columns, feed posts with media cards, kanban/task lanes, lesson path, etc.).
+     * Analytics / SaaS / fintech / ops / admin / security: ONLY here should you use KPI strips, filterable tables, sparklines, and audit feeds — and still tailor every column, control, and section to that specific vertical.
+   - Give every section a creative, domain-specific layer name ("Tea Ceremony Menu", "Planet Quiz Worlds", "Editorial Feature Spread", "Reservation Calendar") — NOT generic names like "Command Header", "Metrics Strip", or "Content Workspace".
+
+2. Bespoke Palette & Typography ("palette" field REQUIRED):
+   - Return a custom "palette" object tailored directly to the prompt's mood, culture, audience, and explicit color cues (e.g., serene earth tones = warm washi cream #f6f1e7 + clay/matcha #5c6f4b or #9a5b32; kids space trivia = deep cosmic indigo #0d1128 + vibrant nebula coral #ff6b4a or starlight cyan #38bdf8; brutalist architecture = concrete #efede8 + obsidian #111111; luxury watchmaker = charcoal #0e0e10 + champagne gold #c9a96e).
+   - Pick fitting fonts (e.g. "Playfair Display", "Fraunces", "Lora", "Cormorant Garamond" for editorial/hospitality; "Fredoka", "Nunito", "Quicksand", "Space Grotesk" for playful/game/kids; "Plus Jakarta Sans", "Inter", "DM Sans", "Manrope" for clean modern apps; "JetBrains Mono", "IBM Plex Mono" for technical/cyber tools).
+   - Match "radiusBase" to brand personality: 0-4px sharp editorial/luxury/brutalist, 8-12px crisp modern utility, 16-24px warm consumer/playful/game.
+   - Respect WCAG contrast: "text" vs "bg"/"surface" >= 4.5:1; "primaryText" vs "primary" >= 4.5:1.
+
+3. Content Authenticity & Anti-AI Slop:
    - NEVER use placeholder copy like "Text", "Card 1", "Lorem Ipsum", "Metric", "Click here", "Button".
-   - Generate realistic, rich, domain-authentic copy matching the request: real currency figures ($124,580.00), realistic percentage deltas (+18.4% vs last month), real product/feature names, and concise human verbs ("Deploy Changes", "Export Ledger", "Connect Gateway").
+   - Write rich, realistic, culturally authentic copy matching the exact domain (menu items & prices in appropriate currency, planet facts & trivia difficulty, essay headlines & author bylines, real times, real product names).
    - Zero-Pill Discipline: Do not wrap static metadata (dates, categories, tags, counts) in rounded pill boxes or colored capsules. Use clean unboxed text separated by typographic dots (·) or subtle slashes (/).
 
-2. Color & Spatial Discipline:
-   - 60-30-10 Rule: 60% neutral canvas ("bg"), 30% structural surfaces ("surface", "surfaceAlt", "border" hairline 1px strokes), 10% high-intent accent ("primary" reserved strictly for primary actions, active filters, and highlights).
-   - High Contrast: Text on "surface" must use "text" for titles/values and "textMuted" for labels/captions. Text on "primary" surfaces MUST use "primaryText".
-   - Padding Math: Container padding >= inner child gap. Buttons must have horizontal padding ~2x vertical padding (e.g. pad: [10, 20] or [8, 16]). Nested radii: inner radius = outer radius - padding.
+4. Spatial & Contrast Discipline:
+   - 60-30-10 Rule: 60% canvas ("bg"), 30% structural surfaces ("surface", "surfaceAlt", "border" 1px strokes), 10% accent ("primary" strictly for primary actions and active highlights).
+   - Always reference token names ("bg", "surface", "surfaceAlt", "text", "textMuted", "primary", "primaryText", "border") inside Skele-Code "fill" and "stroke.token" so the tree stays synchronized with your bespoke "palette".
+   - Padding Math: Container padding >= inner child gap. Buttons: horizontal pad ~2x vertical pad (e.g. pad: [10, 22]).
 
-3. 5-Section Screen Architecture:
-   Every desktop screen must assemble 4 to 6 purposeful, non-repetitive sections:
-   - Section 1: Top Navigation Bar (Zone 1: Brand wordmark in display face + icon; Zone 2: 4-5 single-line nav links; Zone 3: 1 primary CTA button).
-   - Section 2: Command Header / Hero (Bold 24-28px title + context description + filter tabs or primary action row).
-   - Section 3: High-Impact Metric Strip (3-4 KPI cards with metric label, semantic vector icon, bold metric value, and delta/trend subtext).
-   - Section 4: Primary Content Workspace (Interactive Data Table with column headers and 4-5 rich rows, OR Product Showcase Grid with ratings/price/cart CTA, OR Split-View Master-Detail Panel).
-   - Section 5: Secondary Panel or Activity Feed (Recent timeline events, quick transfer shortcuts, or system audit ledger).
-   (For mobile 390px screens: App Header + Hero Balance/Card + Quick Action Strip + Content Feed + Sticky Bottom 4-tab Bar).
-
-4. Skele-Code Schema Specification:
+5. Skele-Code Schema Specification:
    - "t": "FRAME" | "COMPONENT" | "INSTANCE" | "TEXT" | "RECTANGLE" | "ELLIPSE" | "VECTOR"
-   - "n": clean descriptive layer name
+   - "n": clean descriptive domain-specific layer name
    - "layout": "VERTICAL" | "HORIZONTAL" (omit on TEXT/VECTOR)
-   - "wrap": "WRAP" (ALWAYS set wrap="WRAP" on multi-card rows or tag strips for responsive resizing)
+   - "wrap": "WRAP" (set wrap="WRAP" on multi-card rows so sections reflow responsively)
    - "justify": "MIN" | "CENTER" | "MAX" | "SPACE_BETWEEN"
    - "align": "MIN" | "CENTER" | "MAX" | "STRETCH"
    - "gap": number, "rowGap": number
    - "pad": number | [v, h] | [t, r, b, l]
-   - "size": ["FILL" | "HUG" | "FIXED", "FILL" | "HUG" | "FIXED"] (use "FILL" on responsive cards/sections)
-   - "w": number (e.g. 260 for base card width), "h": number
+   - "size": ["FILL" | "HUG" | "FIXED", "FILL" | "HUG" | "FIXED"]
+   - "w": number, "h": number
    - "fill": token string ("bg" | "surface" | "surfaceAlt" | "text" | "textMuted" | "primary" | "primaryText" | "border")
    - "stroke": {"token": "border", "weight": 1, "sides": "ALL" | "TOP" | "BOTTOM"}
-   - "radius": number (e.g. 8, 12, 16)
-   - "text": authentic copy string (when t="TEXT")
+   - "radius": number
+   - "text": authentic domain copy string (when t="TEXT")
    - "textStyle": {"size": number, "weight": 400 | 500 | 600 | 700, "line": number, "align": "LEFT" | "CENTER" | "RIGHT"}
-   - "icon": semantic keyword e.g. "chart" | "dashboard" | "users" | "shield" | "wallet" | "search" | "bell" | "plus" | "settings" | "check" | "zap" | "sliders" | "star" | "clock" | "calendar" | "layers" (when t="VECTOR")
+   - "icon": semantic keyword e.g. "chart" | "dashboard" | "users" | "shield" | "wallet" | "search" | "bell" | "plus" | "settings" | "check" | "zap" | "sliders" | "star" | "clock" | "calendar" | "layers" | "home" | "sparkles" (when t="VECTOR")
    - "children": nested SkeleCodeNode[]
 
-5. STRICT JSON SYNTAX:
-   - Return valid RFC 8259 JSON ONLY: {"name": string, "summary": string, "skeleCode": SkeleCodeNode}
-   - You MUST separate every array item in 'children' and object keys with commas. NEVER emit adjacent objects without a comma.
-   - NEVER include trailing commas before closing '}' or ']'.`;
+6. STRICT JSON SYNTAX:
+   - Return valid RFC 8259 JSON ONLY:
+     {
+       "name": string,
+       "summary": string,
+       "palette": {
+         "paletteName": string,
+         "mode": "light" | "dark",
+         "bg": "#rrggbb",
+         "surface": "#rrggbb",
+         "surfaceAlt": "#rrggbb",
+         "text": "#rrggbb",
+         "textMuted": "#rrggbb",
+         "primary": "#rrggbb",
+         "primaryText": "#rrggbb",
+         "border": "#rrggbb",
+         "radiusBase": number,
+         "fontDisplay": string,
+         "fontBody": string
+       },
+       "skeleCode": SkeleCodeNode
+     }
+   - Separate every array item in 'children' and object key with commas.
+   - NO trailing commas before '}' or ']'.`;
 
 export const designStudioRouter = express.Router();
 
@@ -2301,13 +2411,14 @@ designStudioRouter.post("/api/design/generate", async (req, res) => {
     const projectName = req.body?.projectName ? String(req.body.projectName).trim() : undefined;
     const projectScan = req.body?.projectScan as ProjectDesignScanResult | undefined;
 
-    const { kit, mode, vars } = resolveKitModeAndVariables({
+    const { kit, mode, vars: initialVars, modeExplicitlyMentioned } = resolveKitModeAndVariables({
       prompt,
       projectScan,
       requestedKit,
       requestedMode,
       requestedViewport: viewport,
       autoDetectKitAndMode,
+      projectName,
     });
     const dims = VIEWPORT_DIMENSIONS[viewport] || VIEWPORT_DIMENSIONS.desktop;
     const horizontalPadding = viewport === "mobile" ? 16 : 32;
@@ -2317,54 +2428,41 @@ designStudioRouter.post("/api/design/generate", async (req, res) => {
     const relevantCorpus = retrieveRelevantCorpusEntries(corpusAll, prompt, viewport, 2);
     const corpusAnchorBlock =
       relevantCorpus.length > 0
-        ? `\nVerified Proprietary Corpus Structural Anchors (emulate this Skele-Code token discipline & responsive wrapping):\n${relevantCorpus
+        ? `\nOptional Matching Corpus Syntax Reference (use ONLY for Skele-Code token binding & wrapping syntax — DO NOT copy its layout, sections, headings, brand, or metrics):\n${relevantCorpus
             .map(
               (c, idx) =>
-                `Anchor ${idx + 1} ("${c.prompt}", Integrity ${c.integrityPct}%):\n${JSON.stringify(c.skeleCode).slice(0, 1800)}`
+                `Ref ${idx + 1} ("${c.prompt}", Integrity ${c.integrityPct}%):\n${JSON.stringify(c.skeleCode).slice(0, 1400)}`
             )
             .join("\n")}\n`
         : "";
 
-    const projectContextBlock = projectScan?.scanBrief
-      ? `\nTarget Project Codebase Analysis:\n${projectScan.scanBrief}\n`
-      : projectName
-        ? `\nTarget Project Name: ${projectName}${projectId ? ` (${projectId})` : ""}\n`
-        : "";
+    const referencesProject = promptReferencesProject(prompt, projectName);
+    const projectContextBlock =
+      referencesProject && projectScan?.scanBrief
+        ? `\nTarget Project Codebase Analysis:\n${projectScan.scanBrief}\n`
+        : referencesProject && projectName
+          ? `\nTarget Project Name: ${projectName}${projectId ? ` (${projectId})` : ""}\n`
+          : "";
 
-    const isEcommerce = /store|shop|cart|product|checkout|retail|brand|apparel|shoe|cloth|market/i.test(prompt);
-    const isFintech = /crypto|wallet|bank|finance|trade|token|money|invest|stock|portfolio|ledger|asset/i.test(prompt);
-    const isMobileVp = viewport === "mobile" || /mobile|ios|android|touch/i.test(prompt);
+    const viewportErgonomics =
+      viewport === "mobile"
+        ? `\nViewport Ergonomics (Mobile ${dims.width}px): Design a native touch-friendly mobile layout (vertical rhythm, >= 40px tap targets, concise copy, and navigation suited to the product — e.g. bottom tab bar or sticky primary action).`
+        : viewport === "tablet"
+          ? `\nViewport Ergonomics (Tablet ${dims.width}px): Design a balanced 2-column or hybrid grid experience tailored specifically to the product.`
+          : `\nViewport Ergonomics (Desktop ${dims.width}px): Choose a genuinely unique layout architecture, section cadence, hero alignment, card geometry, and visual density tailored specifically to the requested product and audience.`;
 
-    let domainDirectives = "";
-    if (isFintech) {
-      domainDirectives = `\nDomain Architectural Directives (Fintech & Crypto Intelligence):
-- Include: Account Top Bar with wallet connection status; Portfolio Net Worth hero card with 24h change (+18.4%) and quick Send/Swap buttons; 3 Asset Performance cards (BTC, ETH, SOL) with sparkline trends; Live Asset Ledger / Order Book table with columns (Asset, Price, 24h Change, Holdings, Actions); and recent settlement timeline.`;
-    } else if (isEcommerce) {
-      domainDirectives = `\nDomain Architectural Directives (E-Commerce & Digital Storefront):
-- Include: Top Navigation Bar with brand wordmark, category links, and "Cart (3)" button; Curated Hero section with headline, subtitle, and primary/secondary button lockup; Category filter tabs ("All", "Featured", "Best Sellers", "New Arrivals"); 3-4 Product Showcase Cards with product name, price ($129.00), star ratings (4.9 ★), and "Add to Bag" primary button; and Trust Metrics strip ("Free Carbon-Neutral Shipping · 30-Day Returns · 48k+ Customers").`;
-    } else if (isMobileVp) {
-      domainDirectives = `\nDomain Architectural Directives (Mobile Touch Experience):
-- Include: Mobile Status App Bar with user avatar and notification bell; Hero Card (gradient card or key metric focus); 4-button Circular Quick Action Grid; Recent Activity / Item Feed; and Fixed 4-tab Bottom Navigation Bar ("Home", "Search", "Activity", "Profile").`;
-    } else {
-      domainDirectives = `\nDomain Architectural Directives (Modern SaaS & Analytics Console):
-- Include: 3-Zone Top Navigation Bar (Brand Wordmark, 4 Nav Links, 1 Primary Action CTA); Command Header with time range selector tabs ("24h", "7d", "30d", "Quarter"); 4 KPI Metric Cards with icons, bold numbers, and percentage deltas; Deployments & Active Services Data Table with columns (Service / Host, Environment, P95 Latency, Status Badge, Actions); and System Audit / Incident Activity feed.`;
-    }
+    const modeInstruction = modeExplicitlyMentioned
+      ? `Theme Mode Lock: MUST use ${mode} mode colors matching the request.`
+      : `Theme Mode: Choose light OR dark mode based on what feels most authentic and evocative for "${prompt}".`;
 
     const userPrompt = `Design Request: "${prompt}"
-Selected Design System Kit: ${kit} (${mode} mode, palette "${vars.paletteName}")
-Target Viewport: ${viewport} (${dims.width}px wide, inner content width = ${innerWidth}px with ${horizontalPadding}px side padding)${projectContextBlock}${corpusAnchorBlock}${domainDirectives}
-Active Design Variables:
-- bg: ${vars.bg}
-- surface: ${vars.surface}
-- surfaceAlt: ${vars.surfaceAlt}
-- text: ${vars.text}
-- textMuted: ${vars.textMuted}
-- primary: ${vars.primary}
-- primaryText: ${vars.primaryText}
-- border: ${vars.border}
-- radiusBase: ${vars.radiusBase}px
-- fontDisplay: "${vars.fontDisplay}"
-- fontBody: "${vars.fontBody}"
+Suggested Starting Kit: ${kit} (${modeInstruction})
+Target Viewport: ${viewport} (${dims.width}px wide, inner content width = ${innerWidth}px with ${horizontalPadding}px side padding)${projectContextBlock}${corpusAnchorBlock}${viewportErgonomics}
+
+Design Freedom Requirements:
+- Invent a bespoke "palette" object (paletteName, mode, bg, surface, surfaceAlt, text, textMuted, primary, primaryText, border, radiusBase, fontDisplay, fontBody) that makes this design visually unmistakable and faithful to "${prompt}".
+- Structure 4 to 6 purposeful, domain-authentic sections invented purely for "${prompt}". Do NOT fall back to a generic SaaS "Command Header + KPI Metric Strip + Data Table" unless the user explicitly asked for a dashboard/analytics/ops console.
+- Name every layer specifically after the real content in this design.
 
 Root frame MUST have:
 - width=${dims.width}, minHeight=${dims.height}, height=${dims.height}
@@ -2373,7 +2471,7 @@ Root frame MUST have:
 - fill="bg"
 ${
   viewport === "mobile"
-    ? 'Mobile Constraint: Stack multi-card sections vertically or use wrap="WRAP", keep touch buttons >= 40px height, and end with a bottom tab bar or sticky primary CTA.'
+    ? 'Mobile Constraint: Stack multi-card sections vertically or use wrap="WRAP", keep touch buttons >= 40px height.'
     : `Desktop Constraint: Use multi-column Auto Layout rows with wrap="WRAP" where appropriate so sections resize cleanly across ${innerWidth}px -> 768px -> 390px without horizontal drift.`
 }`;
 
@@ -2399,6 +2497,8 @@ ${
         throw modelErr;
       }
     }
+
+    const vars = applyModelPaletteToVariables(initialVars, parsed?.palette, modeExplicitlyMentioned);
 
     const rawCandidate = parsed?.skeleCode || parsed?.tree || parsed?.root || parsed;
     const hydratedRoot = isSkeleCodeNode(rawCandidate)

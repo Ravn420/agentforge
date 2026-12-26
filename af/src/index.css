@@ -24,11 +24,11 @@
   }
 }
 
-/* The app is a phone column. On a real phone, use the screen.
-   On a desktop window, keep the column and never taller than the viewport. */
+/* App fills the viewport cleanly on all screen sizes (no phone bezel/column). */
 .af-stage {
   min-height: 100dvh;
   min-height: 100svh;
+  width: 100%;
 }
 .af-shell {
   width: 100%;
@@ -36,21 +36,6 @@
   height: 100svh;
   max-height: 100dvh;
   max-height: 100svh;
-}
-@media (min-width: 640px) {
-  .af-shell {
-    height: min(840px, calc(100dvh - 2rem));
-    height: min(840px, calc(100svh - 2rem));
-    max-height: calc(100dvh - 2rem);
-    max-height: calc(100svh - 2rem);
-  }
-  .af-shell.af-shell-wide {
-    width: 100%;
-    height: 100dvh;
-    height: 100svh;
-    max-height: 100dvh;
-    max-height: 100svh;
-  }
 }
 
 /* Subtle, unobtrusive scrollbars for compact tool panels */

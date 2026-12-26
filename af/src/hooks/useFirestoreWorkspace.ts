@@ -3,6 +3,14 @@ import { initializeApp } from "firebase/app";
 import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, User, signOut } from "firebase/auth";
 import firebaseConfig from "../../../firebase-applet-config.json";
 import type { DesignDocument } from "../shared/figmaTypes";
+import {
+  MAX_MODEL_ID_LENGTH,
+  MAX_PROMPT_LABEL_LENGTH,
+  MAX_PROVIDER_LENGTH,
+  MAX_SYSTEM_PROMPT_LENGTH,
+  toFirestorePromptDocId,
+  type ModelSystemPromptEntry,
+} from "../shared/modelPromptTypes";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -143,6 +151,7 @@ export function useFirestoreWorkspace(
   });
 
   const [cloudDesigns, setCloudDesigns] = useState<DesignDocument[]>([]);
+  const [cloudModelPrompts, setCloudModelPrompts] = useState<ModelSystemPromptEntry[]>([]);
 
   const handleSignIn = async () => {
     if (authBusy) return;
@@ -289,6 +298,45 @@ export function useFirestoreWorkspace(
     return () => {
       cancelled = true;
       if (unsubDesigns) unsubDesigns();
+    };
+  }, [authReady, user]);
+
+  useEffect(() => {
+    if (!authReady || !user) {
+      setCloudModelPrompts([]);
+      return;
+    }
+    let cancelled = false;
+    let unsubPrompts: (() => void) | undefined;
+
+    getFirestoreClient()
+      .then(({ db, fs }) => {
+        if (cancelled) return;
+        const qPrompts = fs.query(fs.collection(db, "modelPrompts"), fs.where("ownerId", "==", user.uid));
+        unsubPrompts = fs.onSnapshot(
+          qPrompts,
+          (snapshot) => {
+            const entries: ModelSystemPromptEntry[] = snapshot.docs.map((d) => {
+              const data = d.data() as Record<string, any>;
+              return {
+                modelId: String(data.modelId || ""),
+                systemPrompt: String(data.systemPrompt ?? ""),
+                enabled: typeof data.enabled === "boolean" ? data.enabled : true,
+                updatedAt: String(data.updatedAt || ""),
+                ...(typeof data.provider === "string" && data.provider ? { provider: data.provider } : {}),
+                ...(typeof data.label === "string" && data.label ? { label: data.label } : {}),
+              };
+            }).filter((e) => Boolean(e.modelId));
+            setCloudModelPrompts(entries);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, "modelPrompts")
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      if (unsubPrompts) unsubPrompts();
     };
   }, [authReady, user]);
 
@@ -458,6 +506,45 @@ export function useFirestoreWorkspace(
     }
   };
 
+  const saveModelPromptToCloud = async (entry: ModelSystemPromptEntry): Promise<boolean> => {
+    if (!user) return false;
+    const cleanModelId = String(entry.modelId || "").trim().slice(0, MAX_MODEL_ID_LENGTH);
+    if (!cleanModelId) return false;
+    const docId = toFirestorePromptDocId(cleanModelId);
+    const payload: Record<string, unknown> = {
+      id: docId,
+      ownerId: user.uid,
+      modelId: cleanModelId,
+      systemPrompt: String(entry.systemPrompt ?? "").slice(0, MAX_SYSTEM_PROMPT_LENGTH),
+      enabled: Boolean(entry.enabled),
+      updatedAt: String(entry.updatedAt || new Date().toISOString()).slice(0, 64),
+    };
+    if (entry.provider) {
+      payload.provider = String(entry.provider).trim().slice(0, MAX_PROVIDER_LENGTH);
+    }
+    if (entry.label) {
+      payload.label = String(entry.label).trim().slice(0, MAX_PROMPT_LABEL_LENGTH);
+    }
+    try {
+      const { db, fs } = await getFirestoreClient();
+      await fs.setDoc(fs.doc(db, "modelPrompts", docId), payload);
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `modelPrompts/${docId}`);
+    }
+  };
+
+  const deleteModelPromptFromCloud = async (modelId: string): Promise<void> => {
+    if (!user) return;
+    const docId = toFirestorePromptDocId(modelId);
+    try {
+      const { db, fs } = await getFirestoreClient();
+      await fs.deleteDoc(fs.doc(db, "modelPrompts", docId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `modelPrompts/${docId}`);
+    }
+  };
+
   return {
     user,
     authReady,
@@ -465,6 +552,7 @@ export function useFirestoreWorkspace(
     projectsList,
     projectTasks,
     cloudDesigns,
+    cloudModelPrompts,
     handleSignIn,
     handleSignOut,
     addProject,
@@ -474,5 +562,7 @@ export function useFirestoreWorkspace(
     updateProjectTaskProgress,
     saveDesignToCloud,
     deleteDesignFromCloud,
+    saveModelPromptToCloud,
+    deleteModelPromptFromCloud,
   };
 }

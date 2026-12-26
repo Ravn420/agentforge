@@ -5,6 +5,7 @@ import { FilePicker, AttachedFilePills, type AttachedFile } from "../FilePicker"
 import { StatusBar, SubHeader, StatusPill } from "../components/CommonUI";
 import { ModelSelectorMenu } from "../components/ModelSelectorMenu";
 import { copyText } from "../utils/clipboard";
+import type { ModelSystemPromptMap } from "../shared/modelPromptTypes";
 
 const AgentMissionOrbit = lazy(() =>
   import("../AgentMissionOrbit").then((m) => ({ default: m.AgentMissionOrbit }))
@@ -60,6 +61,8 @@ interface CrewViewProps {
   onUploadProgress: (filename: string, percent: number) => void;
   sendChatMessage: (text?: string) => void;
   notify: (msg: string) => void;
+  modelSystemPrompts?: ModelSystemPromptMap;
+  onEditSystemPrompt?: (modelId: string, label?: string) => void;
 }
 
 export const CrewView: React.FC<CrewViewProps> = ({
@@ -109,6 +112,8 @@ export const CrewView: React.FC<CrewViewProps> = ({
   onUploadProgress,
   sendChatMessage,
   notify,
+  modelSystemPrompts,
+  onEditSystemPrompt,
 }) => {
   return (
     <div className="absolute inset-0 z-[15] bg-white flex flex-col">
@@ -661,6 +666,8 @@ export const CrewView: React.FC<CrewViewProps> = ({
                     : crewDefaultModel
                 }
                 isInline={true}
+                modelSystemPrompts={modelSystemPrompts}
+                onEditSystemPrompt={onEditSystemPrompt}
                 onSelect={(mId) => {
                   if (showCrewGlobalModelPicker) {
                     setCrewDefaultModel(mId);

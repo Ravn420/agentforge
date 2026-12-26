@@ -22,5 +22,10 @@
     "eslint-plugin-react-refresh": "^0.4.20",
     "globals": "^15.15.0",
     "typescript-eslint": "^8.56.1"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0"
   }
 }

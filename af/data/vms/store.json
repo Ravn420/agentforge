@@ -1,0 +1,29 @@
+{
+  "vms": [],
+  "providers": {
+    "local": {
+      "id": "local",
+      "meta": {}
+    },
+    "proxmox": {
+      "id": "proxmox",
+      "meta": {}
+    },
+    "digitalocean": {
+      "id": "digitalocean",
+      "meta": {}
+    },
+    "hetzner": {
+      "id": "hetzner",
+      "meta": {}
+    },
+    "github_actions": {
+      "id": "github_actions",
+      "meta": {}
+    },
+    "corellium": {
+      "id": "corellium",
+      "meta": {}
+    }
+  }
+}

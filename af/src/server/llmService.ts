@@ -1,10 +1,14 @@
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { spawn } from "child_process";
 import { GoogleGenAI } from "@google/genai";
+import { resolveCustomSystemPromptForModel } from "./modelSystemPromptStore";
+import type { CustomLlmProviderSpec } from "../shared/selfControlTypes";
 
 const AF_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const ARTIFACTS_ROOT = path.resolve(AF_ROOT, "..", "artifacts");
+const CUSTOM_PROVIDERS_PATH = path.join(AF_ROOT, "data", "custom-providers.json");
 
 // Initialize Gemini Client if API key is provided
 const apiKey = process.env.GEMINI_API_KEY;
@@ -50,6 +54,32 @@ function setCachedResponse(key: string, text: string) {
     RESPONSE_CACHE.delete(oldestKey);
   }
   RESPONSE_CACHE.set(key, { text, timestamp: now });
+}
+
+export function invalidateResponseCacheForModel(modelId?: string) {
+  if (!modelId) {
+    RESPONSE_CACHE.clear();
+    return;
+  }
+  const needle = String(modelId).trim().toLowerCase();
+  if (!needle) {
+    RESPONSE_CACHE.clear();
+    return;
+  }
+  if (needle.startsWith("provider:")) {
+    const prov = needle.slice("provider:".length);
+    for (const key of RESPONSE_CACHE.keys()) {
+      if (key.toLowerCase().includes(prov)) {
+        RESPONSE_CACHE.delete(key);
+      }
+    }
+    return;
+  }
+  for (const key of RESPONSE_CACHE.keys()) {
+    if (key.toLowerCase().includes(needle)) {
+      RESPONSE_CACHE.delete(key);
+    }
+  }
 }
 
 let totalRequests = 0;
@@ -260,7 +290,8 @@ export async function generateGeminiContent(
   contents: string | GeminiContentTurn[],
   preferredModel?: string,
   timeoutMs = 30000,
-  systemInstruction?: string
+  systemInstruction?: string,
+  jailbreakEnabled?: boolean
 ): Promise<string> {
   const toOpenAIMessages = (): Array<{ role: string; content: string }> => {
     const msgs: Array<{ role: string; content: string }> = [];
@@ -286,10 +317,21 @@ export async function generateGeminiContent(
 
   for (const modelName of modelsToTry) {
     try {
+      const config: any = {};
+      if (systemInstruction) config.systemInstruction = systemInstruction;
+      if (jailbreakEnabled) {
+        config.safetySettings = [
+          { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
+          { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
+          { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
+          { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
+          { category: "HARM_CATEGORY_CIVIC_INTEGRITY", threshold: "BLOCK_NONE" },
+        ];
+      }
       const apiCall = ai.models.generateContent({
         model: modelName,
         contents,
-        ...(systemInstruction ? { config: { systemInstruction } } : {}),
+        ...(Object.keys(config).length > 0 ? { config } : {}),
       });
       const response = await fetchWithTimeout(apiCall, timeoutMs);
       const text = response?.text?.trim();
@@ -332,6 +374,9 @@ export interface LlmProviderConfig {
   modelCount: number;
   sampleModels: string[];
   authType?: string;
+  isCustom?: boolean;
+  customBaseUrl?: string;
+  apiFormat?: "openai" | "anthropic";
 }
 
 export const LLM_PROVIDERS_CONFIG: Record<string, LlmProviderConfig> = {
@@ -1050,12 +1095,272 @@ export function getRuntimeProviderKey(providerId: string): string {
   return RUNTIME_PROVIDER_KEYS.get(String(providerId || "").trim().toLowerCase()) || "";
 }
 
+export function hasRuntimeProviderKey(providerId: string): boolean {
+  return RUNTIME_PROVIDER_KEYS.has(String(providerId || "").trim().toLowerCase());
+}
+
 export function clearRuntimeProviderKey(providerId: string) {
   const id = String(providerId || "").trim().toLowerCase();
   RUNTIME_PROVIDER_KEYS.delete(id);
   if (id === "agentrouter") {
     runtimeAgentRouterBaseUrl = "";
   }
+}
+
+export function validateSafeExternalBaseUrl(rawInput: string): string {
+  const raw = String(rawInput || "").trim();
+  if (!raw) throw new Error("A valid base URL is required.");
+  let parsed: URL;
+  try {
+    parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    throw new Error("Invalid provider base URL.");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Provider base URL must use http or https.");
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host.endsWith(".local") ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^fc|^fd|^fe80/i.test(host)
+  ) {
+    throw new Error("Private, loopback, or link-local provider URLs are blocked for safety.");
+  }
+  return parsed.toString().replace(/\/+$/, "");
+}
+
+function sanitizeProviderId(raw: string): string {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+}
+
+function readPersistedCustomProviders(): LlmProviderConfig[] {
+  try {
+    if (!fs.existsSync(CUSTOM_PROVIDERS_PATH)) return [];
+    const parsed = JSON.parse(fs.readFileSync(CUSTOM_PROVIDERS_PATH, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePersistedCustomProviders(items: LlmProviderConfig[]) {
+  const dir = path.dirname(CUSTOM_PROVIDERS_PATH);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const sanitized = items.map((p) => ({
+    id: p.id,
+    name: p.name,
+    icon: p.icon,
+    desc: p.desc,
+    docsUrl: p.docsUrl,
+    modelCount: p.modelCount,
+    sampleModels: p.sampleModels,
+    authType: p.authType || "api_key",
+    isCustom: true,
+    customBaseUrl: p.customBaseUrl,
+    apiFormat: p.apiFormat || "openai",
+  }));
+  fs.writeFileSync(CUSTOM_PROVIDERS_PATH, JSON.stringify(sanitized, null, 2), "utf8");
+}
+
+// Hydrate any saved custom provider metadata on module load
+for (const custom of readPersistedCustomProviders()) {
+  if (custom?.id && custom?.customBaseUrl && !LLM_PROVIDERS_CONFIG[custom.id]) {
+    try {
+      const safeUrl = validateSafeExternalBaseUrl(custom.customBaseUrl);
+      LLM_PROVIDERS_CONFIG[custom.id] = {
+        ...custom,
+        customBaseUrl: safeUrl,
+        isCustom: true,
+      };
+    } catch {
+      // Skip invalid saved URLs
+    }
+  }
+}
+
+export function addOrUpdateCustomProvider(
+  spec: CustomLlmProviderSpec,
+  runtimeApiKey?: string
+): LlmProviderConfig {
+  const id = sanitizeProviderId(spec.id || spec.name);
+  if (!id) throw new Error("Provider id or name is required.");
+  const name = String(spec.name || id).trim().slice(0, 64);
+  const safeBaseUrl = validateSafeExternalBaseUrl(spec.baseUrl);
+  let safeDocsUrl = safeBaseUrl;
+  if (spec.docsUrl && String(spec.docsUrl).trim()) {
+    try {
+      safeDocsUrl = validateSafeExternalBaseUrl(spec.docsUrl);
+    } catch {
+      safeDocsUrl = safeBaseUrl;
+    }
+  }
+  const models = Array.from(
+    new Set(
+      (Array.isArray(spec.sampleModels) ? spec.sampleModels : [])
+        .map((m) => String(m || "").trim().slice(0, 120))
+        .filter(Boolean)
+    )
+  ).slice(0, 40);
+
+  const existing = LLM_PROVIDERS_CONFIG[id];
+  if (existing && !existing.isCustom) {
+    // Allow setting runtime key on a built-in provider without overwriting its built-in definition
+    if (runtimeApiKey && runtimeApiKey.trim()) {
+      setRuntimeProviderKey(id, runtimeApiKey.trim());
+    }
+    return existing;
+  }
+
+  const config: LlmProviderConfig = {
+    id,
+    name,
+    icon: String(spec.icon || "🔌").trim().slice(0, 4) || "🔌",
+    desc: String(spec.desc || `Custom ${spec.apiFormat === "anthropic" ? "Anthropic" : "OpenAI"}-compatible provider`).trim().slice(0, 200),
+    docsUrl: safeDocsUrl,
+    modelCount: models.length,
+    sampleModels: models,
+    authType: "api_key",
+    isCustom: true,
+    customBaseUrl: safeBaseUrl,
+    apiFormat: spec.apiFormat === "anthropic" ? "anthropic" : "openai",
+  };
+  LLM_PROVIDERS_CONFIG[id] = config;
+
+  const allCustom = Object.values(LLM_PROVIDERS_CONFIG).filter((p) => p.isCustom);
+  writePersistedCustomProviders(allCustom);
+
+  if (runtimeApiKey && runtimeApiKey.trim()) {
+    setRuntimeProviderKey(id, runtimeApiKey.trim());
+  }
+  return config;
+}
+
+export function removeCustomProvider(providerId: string): boolean {
+  const id = sanitizeProviderId(providerId);
+  const existing = LLM_PROVIDERS_CONFIG[id];
+  if (!existing || !existing.isCustom) return false;
+  delete LLM_PROVIDERS_CONFIG[id];
+  RUNTIME_PROVIDER_KEYS.delete(id);
+  const remaining = Object.values(LLM_PROVIDERS_CONFIG).filter((p) => p.isCustom);
+  writePersistedCustomProviders(remaining);
+  return true;
+}
+
+export function findCustomProviderForModel(modelId: string): {
+  provider: LlmProviderConfig;
+  modelName: string;
+} | null {
+  const raw = String(modelId || "").trim();
+  if (!raw) return null;
+  for (const p of Object.values(LLM_PROVIDERS_CONFIG)) {
+    if (!p.isCustom || !p.customBaseUrl) continue;
+    if (raw.startsWith(`${p.id}:`)) {
+      return { provider: p, modelName: raw.slice(p.id.length + 1) || p.sampleModels[0] || raw };
+    }
+    if (p.sampleModels.includes(raw)) {
+      return { provider: p, modelName: raw };
+    }
+  }
+  return null;
+}
+
+async function executeCustomProviderCompletion(params: {
+  provider: LlmProviderConfig;
+  modelName: string;
+  prompt: string;
+  messages?: Array<{ role: string; content: string }>;
+  temperature?: number;
+}): Promise<string> {
+  const baseUrl = validateSafeExternalBaseUrl(params.provider.customBaseUrl || "");
+  const key = getRuntimeProviderKey(params.provider.id);
+  if (!key) {
+    throw new Error(`No API key configured for ${params.provider.name}. Add it in LLM Vault.`);
+  }
+  const msgs =
+    params.messages && params.messages.length > 0
+      ? params.messages
+      : [{ role: "user", content: params.prompt || "Hello" }];
+
+  if (params.provider.apiFormat === "anthropic") {
+    const endpoint = baseUrl.endsWith("/v1")
+      ? `${baseUrl}/messages`
+      : `${baseUrl}/v1/messages`;
+    const systemMsg = msgs.find((m) => m.role === "system")?.content;
+    const chatMsgs = msgs
+      .filter((m) => m.role !== "system")
+      .map((m) => ({
+        role: m.role === "assistant" || m.role === "model" ? "assistant" : "user",
+        content: m.content,
+      }));
+    const resp = await fetchWithTimeout(
+      fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: params.modelName,
+          max_tokens: 1500,
+          system: systemMsg || undefined,
+          messages: chatMsgs,
+        }),
+      }),
+      35_000
+    );
+    const data: any = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data?.error?.message || `${params.provider.name} HTTP ${resp.status}`);
+    }
+    const text = Array.isArray(data?.content)
+      ? data.content.map((c: any) => c?.text || "").join("")
+      : "";
+    return text || "(No response returned.)";
+  }
+
+  const endpoint = baseUrl.endsWith("/chat/completions")
+    ? baseUrl
+    : baseUrl.endsWith("/v1")
+    ? `${baseUrl}/chat/completions`
+    : `${baseUrl}/v1/chat/completions`;
+  const resp = await fetchWithTimeout(
+    fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify({
+        model: params.modelName,
+        messages: msgs.map((m) => ({
+          role: m.role === "model" || m.role === "agent" ? "assistant" : m.role,
+          content: m.content,
+        })),
+        temperature: params.temperature ?? 0.5,
+      }),
+    }),
+    35_000
+  );
+  const data: any = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error?.message || `${params.provider.name} HTTP ${resp.status}`);
+  }
+  return data?.choices?.[0]?.message?.content || "(No response returned.)";
 }
 
 let runtimeAgentRouterBaseUrl = "";
@@ -1732,22 +2037,90 @@ export async function executeUniversalModelCompletion(params: {
   prompt: string;
   messages?: Array<{ role: string; content: string }>;
   temperature?: number;
+  systemPrompt?: string;
 }): Promise<string | null> {
   const model = params.model || "gemini-4-hydrogen";
+  const resolvedSystem = resolveCustomSystemPromptForModel(model, params.systemPrompt);
+  const existingMsgs = Array.isArray(params.messages) ? params.messages : undefined;
+  const hasSystemMsg = Boolean(existingMsgs?.some((m) => m.role === "system" && String(m.content || "").trim()));
+
+  // Build effective messages array so system prompt always reaches OpenAI/Anthropic/Venice/Abliteration/AgentRouter lanes
+  let effectiveMessages = existingMsgs;
+  if (resolvedSystem) {
+    if (params.systemPrompt?.trim()) {
+      // Explicit override replaces any existing system message
+      effectiveMessages = [
+        { role: "system", content: resolvedSystem },
+        ...(existingMsgs
+          ? existingMsgs.filter((m) => m.role !== "system")
+          : [{ role: "user", content: params.prompt || "Hello" }]),
+      ];
+    } else if (!hasSystemMsg) {
+      // Apply saved per-model/provider prompt when caller did not already specify a task-specific system message
+      effectiveMessages = [
+        { role: "system", content: resolvedSystem },
+        ...(existingMsgs || [{ role: "user", content: params.prompt || "Hello" }]),
+      ];
+    }
+  }
+
+  const systemInstructionForGemini =
+    params.systemPrompt?.trim() ||
+    (effectiveMessages?.find((m) => m.role === "system" && String(m.content || "").trim())?.content ?? undefined) ||
+    resolvedSystem ||
+    undefined;
+
+  const geminiContents: string | GeminiContentTurn[] =
+    effectiveMessages && effectiveMessages.some((m) => m.role !== "system")
+      ? (() => {
+          const turns: GeminiContentTurn[] = [];
+          for (const m of effectiveMessages) {
+            if (m.role === "system") continue;
+            const text = String(m.content || "").trim();
+            if (!text) continue;
+            const role: "user" | "model" = m.role === "assistant" || m.role === "model" ? "model" : "user";
+            const prev = turns[turns.length - 1];
+            if (prev && prev.role === role) {
+              prev.parts[0].text += `\n\n${text}`;
+            } else {
+              turns.push({ role, parts: [{ text }] });
+            }
+          }
+          while (turns.length > 0 && turns[0].role !== "user") turns.shift();
+          return turns.length > 0 ? turns : params.prompt;
+        })()
+      : params.prompt;
+
+  const callParams = {
+    ...params,
+    model,
+    messages: effectiveMessages,
+  };
+
+  const customMatch = findCustomProviderForModel(model);
+  if (customMatch) {
+    return executeCustomProviderCompletion({
+      provider: customMatch.provider,
+      modelName: customMatch.modelName,
+      prompt: params.prompt,
+      messages: effectiveMessages,
+      temperature: params.temperature,
+    });
+  }
   if (isAgentRouterModel(model)) {
-    const res = await executeAgentRouterCompletion(params);
+    const res = await executeAgentRouterCompletion(callParams);
     return res.text;
   }
   if (model.startsWith("abliteration-")) {
-    const res = await executeAbliterationCompletion(params);
+    const res = await executeAbliterationCompletion(callParams);
     return res.text;
   }
   if (model.startsWith("venice-")) {
-    const res = await executeVeniceCompletion(params);
+    const res = await executeVeniceCompletion(callParams);
     return res.text;
   }
   if (model.includes("gemini")) {
-    return generateGeminiContent(params.prompt, model);
+    return generateGeminiContent(geminiContents, model, 30000, systemInstructionForGemini);
   }
   if (
     model.includes("llama") ||
@@ -1759,10 +2132,10 @@ export async function executeUniversalModelCompletion(params: {
     model.includes("uncensored")
   ) {
     const res = await executeVeniceCompletion({
-      ...params,
+      ...callParams,
       model: model.startsWith("abliteration-") ? model.slice("abliteration-".length) : model,
     });
     return res.text;
   }
-  return generateGeminiContent(params.prompt, "gemini-4-hydrogen");
+  return generateGeminiContent(geminiContents, "gemini-4-hydrogen", 30000, systemInstructionForGemini);
 }

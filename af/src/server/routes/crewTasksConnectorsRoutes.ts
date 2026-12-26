@@ -8,10 +8,26 @@ import {
   cancelSelfImprovement,
   rollbackSelfImprovementFix,
 } from "../../server_self_improvement";
+import {
+  clearUnityConfig,
+  isUnityConfigured,
+  syncUnityFromConnectorAuth,
+} from "../unity/unityClient";
+import { getConfiguredGameDevMap, getGameDevConnector } from "../gamedev/registry";
+import { clearConnectorCredentials } from "../gamedev/security";
 
 const activeConnectors: Record<string, boolean> = {};
 
+function hydrateUnityConnectorState() {
+  if (isUnityConfigured()) {
+    activeConnectors["Unity"] = true;
+  }
+  Object.assign(activeConnectors, getConfiguredGameDevMap());
+}
+hydrateUnityConnectorState();
+
 export function getActiveConnectorsCount(): number {
+  hydrateUnityConnectorState();
   return Object.values(activeConnectors).filter(Boolean).length;
 }
 
@@ -37,6 +53,11 @@ crewTasksConnectorsRouter.get("/api/crew/presets", (_req, res) => {
 });
 
 crewTasksConnectorsRouter.get("/api/connectors", (_req, res) => {
+  activeConnectors["Unity"] = isUnityConfigured();
+  const gdMap = getConfiguredGameDevMap();
+  for (const [k, v] of Object.entries(gdMap)) {
+    activeConnectors[k] = v;
+  }
   res.json(activeConnectors);
 });
 
@@ -48,6 +69,22 @@ crewTasksConnectorsRouter.post("/api/connectors/auth", (req, res) => {
   }
   if (active === false) {
     activeConnectors[cleanName] = false;
+    if (cleanName === "Unity") {
+      try {
+        clearUnityConfig();
+      } catch {
+        // ignore missing file on clear
+      }
+    } else {
+      const gdSpec = getGameDevConnector(cleanName);
+      if (gdSpec && gdSpec.requiresKey) {
+        try {
+          clearConnectorCredentials(gdSpec);
+        } catch {
+          // ignore
+        }
+      }
+    }
     return res.json({ success: true, name: cleanName, active: false });
   }
   if (authType === "oauth") {
@@ -55,6 +92,18 @@ crewTasksConnectorsRouter.post("/api/connectors/auth", (req, res) => {
       success: false,
       error: `OAuth integration for ${cleanName} requires configuring provider OAuth credentials first.`,
     });
+  }
+  if (cleanName === "Unity") {
+    try {
+      const config = syncUnityFromConnectorAuth(credentials);
+      activeConnectors["Unity"] = config.connected;
+      return res.json({ success: true, name: cleanName, active: config.connected, config });
+    } catch (err: any) {
+      return res.status(400).json({
+        success: false,
+        error: err?.message || "Invalid Unity credentials.",
+      });
+    }
   }
   const vals =
     credentials && typeof credentials === "object"

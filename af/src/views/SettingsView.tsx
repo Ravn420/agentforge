@@ -23,8 +23,13 @@ export interface SettingsViewProps {
   settings: Record<string, boolean>;
   setSettings: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   llmProvidersCount: number;
+  modelPromptsCount?: number;
+  localModelsCount?: number;
+  loadedLocalModelName?: string | null;
   copilotGateway: CopilotGatewayUIState;
   setShowLlmSettings: (v: boolean) => void;
+  onOpenSystemPrompts?: () => void;
+  onOpenLocalModels?: () => void;
   openView: (v: string, showVault?: boolean) => void;
   engineStatus: any;
   setEngineStatus: React.Dispatch<React.SetStateAction<any>>;
@@ -58,8 +63,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   setSettings,
   llmProvidersCount,
+  modelPromptsCount = 0,
+  localModelsCount = 0,
+  loadedLocalModelName = null,
   copilotGateway,
   setShowLlmSettings,
+  onOpenSystemPrompts,
+  onOpenLocalModels,
   openView,
   engineStatus,
   setEngineStatus,
@@ -279,6 +289,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <span className="text-gray-400">{ICONS.chevronRight}</span>
           </button>
+
+          {onOpenSystemPrompts && (
+            <button
+              type="button"
+              onClick={onOpenSystemPrompts}
+              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-gray-50 transition-colors cursor-pointer"
+            >
+              <div>
+                <div className="text-[13px] font-medium text-gray-900">Model System Prompts</div>
+                <div className="text-[11px] text-gray-500 tabular-nums">
+                  {modelPromptsCount > 0
+                    ? `${modelPromptsCount} custom · edit any connected model`
+                    : "Edit instructions for any connected model or provider"}
+                </div>
+              </div>
+              <span className="text-gray-400">{ICONS.chevronRight}</span>
+            </button>
+          )}
+
+          {onOpenLocalModels && (
+            <button
+              type="button"
+              onClick={onOpenLocalModels}
+              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-gray-50 transition-colors cursor-pointer"
+            >
+              <div className="min-w-0 pr-2">
+                <div className="text-[13px] font-medium text-gray-900">
+                  On-Device Models (Hugging Face)
+                </div>
+                <div className="text-[11px] text-gray-500 truncate tabular-nums">
+                  {loadedLocalModelName
+                    ? `Loaded: ${loadedLocalModelName} · running in browser`
+                    : localModelsCount > 0
+                      ? `${localModelsCount} cached · detect hardware & run locally`
+                      : "Detect device hardware & run ONNX models locally"}
+                </div>
+              </div>
+              <span className="text-gray-400 shrink-0">{ICONS.chevronRight}</span>
+            </button>
+          )}
 
           <button
             type="button"

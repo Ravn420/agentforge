@@ -43,6 +43,28 @@ import {
   getStoredAgentRouterLiveModels,
   sanitizeAgentRouterApiKey,
 } from "./utils/agentRouterClient";
+import {
+  getProviderScopeId,
+  resolveEffectiveSystemPrompt,
+  type ModelSystemPromptEntry,
+  type ModelSystemPromptMap,
+} from "./shared/modelPromptTypes";
+import { ModelSystemPromptModal } from "./components/ModelSystemPromptModal";
+import {
+  makeLocalCatalogModelId,
+  stripLocalCatalogPrefix,
+  type LocalModelLoadProgress,
+  type LocalRunProgress,
+  type StoredLocalModel,
+} from "./shared/localModelsTypes";
+import { detectDeviceHardware } from "./utils/hardwareDetector";
+import {
+  getLoadedLocalModel,
+  loadLocalModel,
+  runLocalCompletion,
+  stopLocalCompletion,
+} from "./utils/localInferenceEngine";
+import { pickBestQuantization } from "./shared/localModelsTypes";
 
 const GatewaysView = lazy(() => import("./GatewaysView").then((m) => ({ default: m.GatewaysView })));
 const DeepResearchView = lazy(() => import("./DeepResearchView").then((m) => ({ default: m.DeepResearchView })));
@@ -61,12 +83,27 @@ const ClawView = lazy(() => import("./views/WorkspaceViews").then((m) => ({ defa
 const HistoryView = lazy(() => import("./views/WorkspaceViews").then((m) => ({ default: m.HistoryView })));
 const SettingsView = lazy(() => import("./views/SettingsView").then((m) => ({ default: m.SettingsView })));
 const LlmVaultDrawer = lazy(() => import("./views/LlmVaultDrawer").then((m) => ({ default: m.LlmVaultDrawer })));
+const SystemPromptsDrawer = lazy(() =>
+  import("./views/SystemPromptsDrawer").then((m) => ({ default: m.SystemPromptsDrawer }))
+);
+const LocalModelsDrawer = lazy(() =>
+  import("./views/LocalModelsDrawer").then((m) => ({ default: m.LocalModelsDrawer }))
+);
 const TerminalView = lazy(() => import("./views/TerminalView").then((m) => ({ default: m.TerminalView })));
 const DesignStudioView = lazy(() =>
   import("./views/DesignStudioView").then((m) => ({ default: m.DesignStudioView }))
 );
 const AppPreviewCanvas = lazy(() =>
   import("./components/preview/AppPreviewCanvas").then((m) => ({ default: m.AppPreviewCanvas }))
+);
+const BotsView = lazy(() => import("./views/BotsView").then((m) => ({ default: m.BotsView })));
+import type { BotsPrimaryTab } from "./views/BotsView";
+import type { ChatClientEffect } from "./shared/selfControlTypes";
+const VmStudioView = lazy(() =>
+  import("./views/VmStudioView").then((m) => ({ default: m.VmStudioView }))
+);
+const ExternalAgentsView = lazy(() =>
+  import("./views/ExternalAgentsView").then((m) => ({ default: m.ExternalAgentsView }))
 );
 import type { DesignStudioLaunchConfig } from "./views/DesignStudioView";
 
@@ -76,10 +113,33 @@ const ViewLoader = () => (
   </div>
 );
 
-registerSW({ immediate: true });
+if (import.meta.env.PROD) {
+  registerSW({ immediate: true });
+} else if (typeof window !== "undefined") {
+  // Clean up any stale dev Workbox SW so it can't serve outdated index.html or split React dep hashes
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+  }
+  if ("caches" in window) {
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith("workbox-precache"))
+            .map((k) => caches.delete(k))
+        )
+      )
+      .catch(() => {});
+  }
+}
 
 function AppInner() {
   const [activeTab, setActiveTab] = useState("Project");
+  const [botsInitialTab, setBotsInitialTab] = useState<BotsPrimaryTab | undefined>(undefined);
   const [prompt, setPrompt] = useState("");
   const [homeAttachedFiles, setHomeAttachedFiles] = useState<AttachedFile[]>([]);
   const [chatAttachedFiles, setChatAttachedFiles] = useState<AttachedFile[]>([]);
@@ -124,6 +184,37 @@ function AppInner() {
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskStatus, setNewTaskStatus] = useState("");
   const [showLlmSettings, setShowLlmSettings] = useState(false);
+  const [showSystemPromptsDrawer, setShowSystemPromptsDrawer] = useState(false);
+  const [showLocalModelsDrawer, setShowLocalModelsDrawer] = useState(false);
+  const [storedLocalModels, setStoredLocalModels] = useState<StoredLocalModel[]>(() => {
+    try {
+      const saved = localStorage.getItem("af_local_hf_models");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed as StoredLocalModel[];
+      }
+    } catch {}
+    return [];
+  });
+  const [loadedLocalModelId, setLoadedLocalModelId] = useState<string | null>(() => {
+    return getLoadedLocalModel()?.modelId || null;
+  });
+  const [promptEditorTarget, setPromptEditorTarget] = useState<{
+    modelId: string;
+    label?: string;
+  } | null>(null);
+  const [modelSystemPrompts, setModelSystemPrompts] = useState<ModelSystemPromptMap>(() => {
+    try {
+      const saved = localStorage.getItem("af_model_system_prompts");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as ModelSystemPromptMap;
+        }
+      }
+    } catch {}
+    return {};
+  });
 
   // Audit & Self-Improvement
   const [showAuditModal, setShowAuditModal] = useState(false);
@@ -168,6 +259,7 @@ function AppInner() {
     projectsList,
     projectTasks,
     cloudDesigns,
+    cloudModelPrompts,
     handleSignIn,
     handleSignOut,
     addProject,
@@ -177,7 +269,147 @@ function AppInner() {
     updateProjectTaskProgress,
     saveDesignToCloud,
     deleteDesignFromCloud,
+    saveModelPromptToCloud,
+    deleteModelPromptFromCloud,
   } = useFirestoreWorkspace(activeProject, setActiveProject, notify);
+
+  // Keep model system prompts synced across localStorage, server, and Firestore
+  useEffect(() => {
+    try {
+      localStorage.setItem("af_model_system_prompts", JSON.stringify(modelSystemPrompts));
+    } catch {}
+  }, [modelSystemPrompts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("af_local_hf_models", JSON.stringify(storedLocalModels));
+    } catch {}
+  }, [storedLocalModels]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getModelSystemPrompts().then((res) => {
+      if (cancelled || !res?.success) return;
+      const serverMap = res.prompts || {};
+      setModelSystemPrompts((prev) => {
+        const merged: ModelSystemPromptMap = { ...prev };
+        const toPush: ModelSystemPromptEntry[] = [];
+        for (const [modelId, sEntry] of Object.entries(serverMap)) {
+          const localEntry = merged[modelId];
+          if (!localEntry || (sEntry.updatedAt || "") >= (localEntry.updatedAt || "")) {
+            merged[modelId] = sEntry;
+          }
+        }
+        for (const [modelId, lEntry] of Object.entries(prev)) {
+          const sEntry = serverMap[modelId];
+          if (!sEntry || (lEntry.updatedAt || "") > (sEntry.updatedAt || "")) {
+            toPush.push(lEntry);
+          }
+        }
+        if (toPush.length > 0) {
+          void api.syncModelSystemPrompts(toPush);
+        }
+        return merged;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cloudModelPrompts || Object.keys(cloudModelPrompts).length === 0) return;
+    setModelSystemPrompts((prev) => {
+      let changed = false;
+      const merged: ModelSystemPromptMap = { ...prev };
+      const toSyncServer: ModelSystemPromptEntry[] = [];
+      for (const [modelId, cEntry] of Object.entries(cloudModelPrompts)) {
+        const localEntry = merged[modelId];
+        if (!localEntry || (cEntry.updatedAt || "") > (localEntry.updatedAt || "")) {
+          merged[modelId] = cEntry;
+          toSyncServer.push(cEntry);
+          changed = true;
+        }
+      }
+      if (toSyncServer.length > 0) {
+        void api.syncModelSystemPrompts(toSyncServer);
+      }
+      return changed ? merged : prev;
+    });
+  }, [cloudModelPrompts]);
+
+  const openSystemPromptEditor = useCallback((modelId: string, label?: string) => {
+    setShowModelMenu(false);
+    setShowChatModelMenu(false);
+    setPromptEditorTarget({ modelId, label });
+  }, []);
+
+  const handleSaveModelSystemPrompt = useCallback(
+    async (input: {
+      modelId: string;
+      systemPrompt: string;
+      enabled: boolean;
+      provider?: string;
+      label?: string;
+    }): Promise<boolean> => {
+      try {
+        const res = await api.saveModelSystemPrompt(input);
+        if (!res?.success || !res.entry) {
+          notify(res?.error || "Could not save system prompt.");
+          return false;
+        }
+        const entry = res.entry;
+        setModelSystemPrompts((prev) => ({ ...prev, [entry.modelId]: entry }));
+        if (user) {
+          void saveModelPromptToCloud(entry);
+        }
+        notify(
+          entry.enabled
+            ? `System prompt saved for ${entry.label || entry.modelId}`
+            : `System prompt saved (paused) for ${entry.label || entry.modelId}`
+        );
+        return true;
+      } catch (err: any) {
+        notify(err?.message || "Could not save system prompt.");
+        return false;
+      }
+    },
+    [saveModelPromptToCloud, user]
+  );
+
+  const handleDeleteModelSystemPrompt = useCallback(
+    async (modelId: string): Promise<boolean> => {
+      try {
+        const res = await api.deleteModelSystemPrompt(modelId);
+        if (!res?.success) {
+          notify("Could not reset system prompt.");
+          return false;
+        }
+        setModelSystemPrompts((prev) => {
+          const next = { ...prev };
+          delete next[modelId];
+          return next;
+        });
+        if (user) {
+          void deleteModelPromptFromCloud(modelId);
+        }
+        notify("System prompt reset to default");
+        return true;
+      } catch (err: any) {
+        notify(err?.message || "Could not reset system prompt.");
+        return false;
+      }
+    },
+    [deleteModelPromptFromCloud, user]
+  );
+
+  const activeModelPromptsCount = useMemo(
+    () =>
+      Object.values(modelSystemPrompts).filter(
+        (p) => p && p.enabled && p.systemPrompt.trim()
+      ).length,
+    [modelSystemPrompts]
+  );
 
   // Chat / Task sessions state
   const [activeChatId, setActiveChatId] = useState<string | null>(() => {
@@ -228,6 +460,13 @@ function AppInner() {
 
   const [chatDraft, setChatDraft] = useState("");
   const [typingByChatId, setTypingByChatId] = useState<Record<string, string>>({});
+  const [localLoadProgressByChatId, setLocalLoadProgressByChatId] = useState<
+    Record<string, LocalModelLoadProgress>
+  >({});
+  const [localRunProgressByChatId, setLocalRunProgressByChatId] = useState<
+    Record<string, LocalRunProgress>
+  >({});
+  const replyAbortControllersRef = useRef<Record<string, AbortController>>({});
   const agentTyping = Boolean(activeChatId && typingByChatId[activeChatId] !== undefined);
   const activeChatLiveAction = (activeChatId && typingByChatId[activeChatId]) || liveAction;
 
@@ -242,15 +481,18 @@ function AppInner() {
   }, [activeChatId]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("af_chatSessions", JSON.stringify(chatSessions));
-      if (activeChatId) {
-        const active = chatSessions.find((s) => s.id === activeChatId);
-        if (active) {
-          localStorage.setItem("af_chatMessages", JSON.stringify(active.messages));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("af_chatSessions", JSON.stringify(chatSessions));
+        if (activeChatId) {
+          const active = chatSessions.find((s) => s.id === activeChatId);
+          if (active) {
+            localStorage.setItem("af_chatMessages", JSON.stringify(active.messages));
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [chatSessions, activeChatId]);
 
   // Scheduled Tasks & Claw
@@ -292,6 +534,30 @@ function AppInner() {
 
   // LLM Providers, Copilot Auth & Gateway
   const [llmProviders, setLlmProviders] = useState<any[]>([]);
+  const promptProviders = useMemo(() => {
+    const byScope = new Map<string, { id: string; name: string; icon?: string; desc?: string }>();
+    const defaults = [
+      { id: "gemini", name: "Google Gemini", icon: "✨", desc: "Built-in Gemini models" },
+      { id: "githubcopilot", name: "GitHub Copilot", icon: "🐙", desc: "OAuth Copilot models" },
+      { id: "venice", name: "Venice.ai", icon: "🕶️", desc: "Private rotating identity pool" },
+    ];
+    for (const item of defaults) {
+      byScope.set(getProviderScopeId(item.id), item);
+    }
+    for (const p of llmProviders) {
+      if (!p?.id) continue;
+      const scopeId = getProviderScopeId(String(p.id));
+      if (!byScope.has(scopeId)) {
+        byScope.set(scopeId, {
+          id: String(p.id),
+          name: p.name || String(p.id),
+          icon: p.icon,
+          desc: p.badge || p.desc,
+        });
+      }
+    }
+    return Array.from(byScope.values());
+  }, [llmProviders]);
   const [llmKeys, setLlmKeys] = useState<Record<string, string>>(() => {
     try {
       const saved = localStorage.getItem("af_llm_apikeys");
@@ -353,10 +619,25 @@ function AppInner() {
         badge: "AgentRouter",
       });
     }
-    return base.map((m) =>
+    const localItems = storedLocalModels.map((lm) => ({
+      id: makeLocalCatalogModelId(lm.id),
+      name: `${lm.name}${loadedLocalModelId === lm.id ? " ●" : ""}`,
+      provider: "On-Device (HF)",
+      access: `Local · ${lm.backend.toUpperCase()} · ${lm.dtype}`,
+      badge: "Local" as const,
+    }));
+    const merged = [
+      ...localItems.filter((item) => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      }),
+      ...base,
+    ];
+    return merged.map((m) =>
       liveIds.has(m.id) ? { ...m, access: "Live Verified · AgentRouter" } : m
     );
-  }, [llmTestStatus.agentrouter]);
+  }, [llmTestStatus.agentrouter, storedLocalModels, loadedLocalModelId]);
   const currentModelObj = useMemo(
     () => catalogModels.find((m) => m.id === selectedModel) || catalogModels[0],
     [catalogModels, selectedModel]
@@ -785,9 +1066,14 @@ function AppInner() {
     }
     setVenicePool((s) => ({ ...s, testing: true, testResult: null }));
     try {
+      const targetVeniceModel = venicePool.testModel || "venice-llama-3.3-70b";
+      const resolvedPrompt = resolveEffectiveSystemPrompt(targetVeniceModel, modelSystemPrompts);
       const res = await api.callVeniceCompletion(
-        venicePool.testModel || "venice-llama-3.3-70b",
-        venicePool.testPrompt.trim()
+        targetVeniceModel,
+        venicePool.testPrompt.trim(),
+        undefined,
+        0.7,
+        resolvedPrompt.hasCustom ? resolvedPrompt.prompt : undefined
       );
       setVenicePool((s) => ({ ...s, testing: false, testResult: res }));
       if (res && res.success) {
@@ -806,10 +1092,56 @@ function AppInner() {
     }
   };
 
+  const refreshLlmProviders = async () => {
+    const list = await api.getLlmProviders();
+    if (Array.isArray(list)) setLlmProviders(list);
+  };
+
+  const handleRemoveCustomProvider = async (providerId: string) => {
+    const res = await api.deleteCustomLlmProvider(providerId);
+    if (res?.success) {
+      notify(`Removed custom provider "${providerId}".`);
+      await refreshLlmProviders();
+    } else {
+      notify(res?.error || "Could not remove custom provider.");
+    }
+  };
+
+  const handleSelfControlNavigate = (targetView: string, botsTab?: string) => {
+    if (targetView === "llm-vault") {
+      openView("settings", true);
+      return;
+    }
+    if (targetView === "bots" && botsTab) {
+      setBotsInitialTab(botsTab as BotsPrimaryTab);
+    }
+    openView(targetView);
+  };
+
+  const applyChatClientEffects = async (effects?: ChatClientEffect[]) => {
+    if (!Array.isArray(effects) || effects.length === 0) return;
+    for (const fx of effects) {
+      if (fx.type === "refresh_providers") {
+        void refreshLlmProviders();
+      } else if (fx.type === "refresh_prompts") {
+        api.getModelSystemPrompts().then((res) => {
+          if (res?.success && res.prompts) {
+            setModelSystemPrompts(res.prompts);
+          }
+        });
+      } else if (fx.type === "select_model" && fx.modelId) {
+        setSelectedModel(fx.modelId);
+      } else if (fx.type === "navigate" && fx.view) {
+        handleSelfControlNavigate(fx.view, fx.botsTab);
+      }
+      if (fx.toast) {
+        notify(fx.toast);
+      }
+    }
+  };
+
   useEffect(() => {
-    api.getLlmProviders().then((list) => {
-      if (list && list.length > 0) setLlmProviders(list);
-    });
+    void refreshLlmProviders();
     const savedAgentRouterKey = (llmKeys.agentrouter || "").trim();
     const savedAgentRouterBase =
       (llmKeys.agentrouter_base_url || localStorage.getItem("af_agentrouter_base_url") || "").trim() ||
@@ -1603,7 +1935,14 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
     setSidebarOpen(false);
     if (v === "settings") {
       api.getEngineStatus().then((st) => setEngineStatus(st));
-      if (showVault) setShowLlmSettings(true);
+      if (showVault) {
+        setShowSystemPromptsDrawer(false);
+        setShowLocalModelsDrawer(false);
+        setShowLlmSettings(true);
+      }
+    } else {
+      setShowSystemPromptsDrawer(false);
+      setShowLocalModelsDrawer(false);
     }
     if (v === "gateways") {
       api
@@ -1688,6 +2027,36 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
     notify("Task removed from history");
   };
 
+  const stopChatReply = useCallback((chatIdOverride?: string) => {
+    const targetId = chatIdOverride || activeChatIdRef.current;
+    if (!targetId) return;
+    const controller = replyAbortControllersRef.current[targetId];
+    if (controller) {
+      controller.abort();
+      delete replyAbortControllersRef.current[targetId];
+    }
+    stopLocalCompletion();
+    setTypingByChatId((prev) => {
+      if (prev[targetId] === undefined) return prev;
+      const copy = { ...prev };
+      delete copy[targetId];
+      return copy;
+    });
+    setLocalLoadProgressByChatId((prev) => {
+      if (!prev[targetId]) return prev;
+      const copy = { ...prev };
+      delete copy[targetId];
+      return copy;
+    });
+    setLocalRunProgressByChatId((prev) => {
+      if (!prev[targetId]) return prev;
+      const copy = { ...prev };
+      delete copy[targetId];
+      return copy;
+    });
+    notify("Reply stopped");
+  }, []);
+
   const sendChatMessage = async (textOverride?: string, options?: { startNew?: boolean }) => {
     let rawText = (textOverride !== undefined ? textOverride : chatDraft).trim();
     if (chatAttachedFiles.length > 0) {
@@ -1703,6 +2072,10 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
 
     if (!isNewTask && typingByChatId[targetId] !== undefined) return;
 
+    replyAbortControllersRef.current[targetId]?.abort();
+    const controller = new AbortController();
+    replyAbortControllersRef.current[targetId] = controller;
+
     setChatDraft("");
     setPrompt("");
     setActiveChatId(targetId);
@@ -1717,24 +2090,136 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
     setTypingByChatId((prev) => ({ ...prev, [targetId]: "Thinking…" }));
 
     try {
-      const replyText = await api.reply(next, selectedModel);
-      setTypingByChatId((prev) => ({ ...prev, [targetId]: "" }));
-      const safeText = replyText.trim();
-      const step = Math.max(1, Math.floor(safeText.length / 25));
-      for (let i = 0; i < safeText.length; i += step) {
+      const resolvedPrompt = resolveEffectiveSystemPrompt(selectedModel, modelSystemPrompts);
+      if (selectedModel.startsWith("local:")) {
+        // Yield a frame so the cleared input, user bubble, and Stop button paint immediately
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (controller.signal.aborted) return;
+        const repoId = stripLocalCatalogPrefix(selectedModel);
+        const stored = storedLocalModels.find((m) => m.id === repoId);
+        const currentLoaded = getLoadedLocalModel();
+        if (!currentLoaded || currentLoaded.modelId !== repoId) {
+          let targetDtype = stored?.dtype;
+          let targetBackend = stored?.backend;
+          if (!targetDtype || !targetBackend) {
+            const hw = await detectDeviceHardware();
+            const pick = pickBestQuantization(
+              {
+                availableDtypes: ["q4f16", "q4", "int8"],
+                sizeMbByDtype: {},
+                paramsB: 0.5,
+              },
+              hw
+            );
+            targetDtype = pick.dtype;
+            targetBackend = pick.backend;
+          }
+          if (controller.signal.aborted) return;
+          setTypingByChatId((prev) => ({
+            ...prev,
+            [targetId]: `Loading ${stored?.name || repoId} on device…`,
+          }));
+          const loaded = await loadLocalModel(repoId, {
+            dtype: targetDtype,
+            device: targetBackend,
+            expectedTotalBytes:
+              stored?.downloadMb && stored.downloadMb > 0
+                ? stored.downloadMb * 1024 * 1024
+                : 0,
+            onProgress: (p) => {
+              if (controller.signal.aborted) return;
+              setLocalLoadProgressByChatId((prev) => ({ ...prev, [targetId]: p }));
+              if (p.message) {
+                setTypingByChatId((prev) => ({ ...prev, [targetId]: p.message || "Loading…" }));
+              }
+            },
+          });
+          setLoadedLocalModelId(loaded.modelId);
+          setLocalLoadProgressByChatId((prev) => {
+            const copy = { ...prev };
+            delete copy[targetId];
+            return copy;
+          });
+          if (controller.signal.aborted) return;
+        }
+        setTypingByChatId((prev) => ({ ...prev, [targetId]: "Generating on device…" }));
+        const out = await runLocalCompletion({
+          messages: next,
+          systemPrompt: resolvedPrompt.hasCustom ? resolvedPrompt.prompt : undefined,
+          maxNewTokens: 320,
+          temperature: 0.7,
+          signal: controller.signal,
+          onToken: (partial) => {
+            if (controller.signal.aborted) return;
+            upsertChatSessionMessages(
+              targetId,
+              [...next, { role: "agent", content: partial }],
+              rawText
+            );
+          },
+          onRunProgress: (rp) => {
+            if (controller.signal.aborted) return;
+            setLocalRunProgressByChatId((prev) => ({ ...prev, [targetId]: rp }));
+          },
+        });
+        if (controller.signal.aborted || out.stopped) {
+          if (out.text.trim()) {
+            upsertChatSessionMessages(
+              targetId,
+              [...next, { role: "agent", content: out.text }],
+              rawText
+            );
+          }
+          return;
+        }
+        setTypingByChatId((prev) => ({ ...prev, [targetId]: "" }));
         upsertChatSessionMessages(
           targetId,
-          [...next, { role: "agent", content: safeText.slice(0, i + step) }],
+          [...next, { role: "agent", content: out.text }],
           rawText
         );
-        await sleep(14);
+      } else {
+        const out = await api.replyWithActions(
+          next,
+          selectedModel,
+          resolvedPrompt.hasCustom ? resolvedPrompt.prompt : undefined,
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+        setTypingByChatId((prev) => ({ ...prev, [targetId]: "" }));
+        const safeText = out.reply.trim();
+        const receipts =
+          Array.isArray(out.actionReceipts) && out.actionReceipts.length > 0
+            ? out.actionReceipts
+            : undefined;
+        const step = Math.max(1, Math.floor(safeText.length / 25));
+        for (let i = 0; i < safeText.length; i += step) {
+          if (controller.signal.aborted) return;
+          upsertChatSessionMessages(
+            targetId,
+            [...next, { role: "agent", content: safeText.slice(0, i + step) }],
+            rawText
+          );
+          await sleep(14);
+        }
+        if (controller.signal.aborted) return;
+        upsertChatSessionMessages(
+          targetId,
+          [...next, { role: "agent", content: safeText, actionReceipts: receipts }],
+          rawText
+        );
+        if (receipts && receipts.length > 0) {
+          const okCount = receipts.filter((r) => r.status === "ok").length;
+          if (okCount > 0) {
+            notify(`${okCount} app action${okCount === 1 ? "" : "s"} completed`);
+          }
+        }
+        void applyChatClientEffects(out.clientEffects);
       }
-      upsertChatSessionMessages(
-        targetId,
-        [...next, { role: "agent", content: safeText }],
-        rawText
-      );
     } catch (err: any) {
+      if (controller.signal.aborted || err?.name === "AbortError") {
+        return;
+      }
       const errorMsg = err?.message || "Failed to get a reply from the model.";
       notify(errorMsg);
       upsertChatSessionMessages(
@@ -1743,7 +2228,20 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
         rawText
       );
     } finally {
+      if (replyAbortControllersRef.current[targetId] === controller) {
+        delete replyAbortControllersRef.current[targetId];
+      }
       setTypingByChatId((prev) => {
+        const copy = { ...prev };
+        delete copy[targetId];
+        return copy;
+      });
+      setLocalLoadProgressByChatId((prev) => {
+        const copy = { ...prev };
+        delete copy[targetId];
+        return copy;
+      });
+      setLocalRunProgressByChatId((prev) => {
         const copy = { ...prev };
         delete copy[targetId];
         return copy;
@@ -1925,12 +2423,15 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
 
   const sidebarItems = useMemo<SidebarNavItem[]>(
     () => [
-      { group: "Studios", icon: ICONS.build, label: "Design Studio", badge: "New", action: () => openView("design") },
+      { group: "Studios", icon: ICONS.bot, label: "Bots Studio", badge: "New", action: () => openView("bots") },
+      { group: "Studios", icon: ICONS.build, label: "Design Studio", action: () => openView("design") },
       { group: "Studios", icon: ICONS.telescope, label: "Deep Research", action: () => openView("research") },
       { group: "Studios", icon: ICONS.chatBubble, label: "Brainstorm", action: () => openView("brainstorm") },
       { group: "Studios", icon: ICONS.swarm, label: "Crew Missions", action: () => openView("crew") },
+      { group: "Studios", icon: ICONS.globe || "🌐", label: "External Agents", badge: "Manus/A2A", action: () => openView("external-agents") },
 
       { group: "Developer", icon: ICONS.terminal, label: "Terminal", action: () => openView("terminal") },
+      { group: "Developer", icon: ICONS.server, label: "VM Studio", badge: "New", action: () => openView("vms") },
       { group: "Developer", icon: ICONS.smartphone, label: "Android Reforge", action: () => openView("android-reforge") },
       { group: "Developer", icon: ICONS.claw, label: "AgentForge Claw", action: () => openView("claw") },
 
@@ -1944,26 +2445,39 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
   );
 
   const connectedCount = useMemo(() => Object.values(connectorState).filter(Boolean).length, [connectorState]);
-  const isWideStudio = view === "design" || (view === "chat" && chatTab === "preview");
 
   return (
-    <div
-      className={`af-stage ${
-        isWideStudio
-          ? "bg-slate-100 p-0 flex items-stretch justify-center"
-          : "bg-white sm:bg-neutral-100 flex items-stretch sm:items-center justify-center p-0 sm:p-3"
-      } font-sans`}
-    >
-      <div
-        className={`af-shell ${
-          isWideStudio
-            ? "af-shell-wide w-full h-full max-w-none rounded-none border-none shadow-none"
-            : "max-w-[400px] sm:rounded-[2rem]"
-        } bg-white sm:shadow-2xl overflow-hidden flex flex-col relative sm:border sm:border-gray-200 transition-[max-width] duration-200`}
-      >
+    <div className="af-stage bg-white p-0 flex items-stretch justify-center font-sans">
+      <div className="af-shell w-full h-full max-w-none rounded-none border-none shadow-none bg-white overflow-hidden flex flex-col relative">
         <Suspense fallback={<ViewLoader />}>
+          {view === "bots" && (
+            <BotsView
+              onBack={() => setView("home")}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              models={catalogModels}
+              notify={notify}
+              initialTab={botsInitialTab}
+            />
+          )}
+
+          {view === "external-agents" && (
+            <ExternalAgentsView
+              onBack={() => setView("home")}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              notify={notify}
+            />
+          )}
+
           {view === "terminal" && (
             <TerminalView
+              onBack={() => setView("home")}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              notify={notify}
+            />
+          )}
+
+          {view === "vms" && (
+            <VmStudioView
               onBack={() => setView("home")}
               onOpenSidebar={() => setSidebarOpen(true)}
               notify={notify}
@@ -2105,6 +2619,8 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               kickoffCrew={kickoffCrew}
               sendChatMessage={sendChatMessage}
               notify={notify}
+              modelSystemPrompts={modelSystemPrompts}
+              onEditSystemPrompt={openSystemPromptEditor}
             />
           )}
 
@@ -2158,6 +2674,8 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               }
               sendChatMessage={sendChatMessage}
               notify={notify}
+              modelSystemPrompts={modelSystemPrompts}
+              onEditSystemPrompt={openSystemPromptEditor}
             />
           )}
 
@@ -2171,6 +2689,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               setAuthTarget={setAuthTarget}
               setAuthStage={setAuthStage}
               setAuthFields={setAuthFields}
+              onOpenFinchMarket={() => handleSelfControlNavigate("bots", "finch")}
               notify={notify}
             />
           )}
@@ -2263,8 +2782,18 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               chatDraft={chatDraft}
               setChatDraft={setChatDraft}
               sendChatMessage={() => sendChatMessage()}
+              onStopReply={() => stopChatReply()}
               chatTab={chatTab}
               setChatTab={setChatTab}
+              modelSystemPrompts={modelSystemPrompts}
+              onEditSystemPrompt={openSystemPromptEditor}
+              localLoadProgress={
+                activeChatId ? localLoadProgressByChatId[activeChatId] || null : null
+              }
+              localRunProgress={
+                activeChatId ? localRunProgressByChatId[activeChatId] || null : null
+              }
+              onOpenView={handleSelfControlNavigate}
             />
           )}
 
@@ -2287,8 +2816,26 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               settings={settings}
               setSettings={setSettings}
               llmProvidersCount={llmProviders.length}
+              modelPromptsCount={activeModelPromptsCount}
+              localModelsCount={storedLocalModels.length}
+              loadedLocalModelName={
+                loadedLocalModelId
+                  ? storedLocalModels.find((m) => m.id === loadedLocalModelId)?.name ||
+                    loadedLocalModelId
+                  : null
+              }
               copilotGateway={copilotGateway}
               setShowLlmSettings={setShowLlmSettings}
+              onOpenSystemPrompts={() => {
+                setShowLlmSettings(false);
+                setShowLocalModelsDrawer(false);
+                setShowSystemPromptsDrawer(true);
+              }}
+              onOpenLocalModels={() => {
+                setShowLlmSettings(false);
+                setShowSystemPromptsDrawer(false);
+                setShowLocalModelsDrawer(true);
+              }}
               openView={openView}
               engineStatus={engineStatus}
               setEngineStatus={setEngineStatus}
@@ -2332,6 +2879,42 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               setShowLlmKey={setShowLlmKey}
               handleTestLlmProvider={handleTestLlmProvider}
               onClearLlmKey={handleClearLlmKey}
+              onRemoveCustomProvider={handleRemoveCustomProvider}
+              modelSystemPrompts={modelSystemPrompts}
+              onEditSystemPrompt={openSystemPromptEditor}
+            />
+          )}
+
+          {view === "settings" && showSystemPromptsDrawer && (
+            <SystemPromptsDrawer
+              onClose={() => setShowSystemPromptsDrawer(false)}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              models={catalogModels}
+              providers={promptProviders}
+              prompts={modelSystemPrompts}
+              onEditModelPrompt={openSystemPromptEditor}
+              onDeletePrompt={handleDeleteModelSystemPrompt}
+            />
+          )}
+
+          {view === "settings" && showLocalModelsDrawer && (
+            <LocalModelsDrawer
+              onClose={() => setShowLocalModelsDrawer(false)}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              storedModels={storedLocalModels}
+              onStoredModelsChange={setStoredLocalModels}
+              loadedModelId={loadedLocalModelId}
+              onLoadedModelChange={setLoadedLocalModelId}
+              onUseInChat={(model) => {
+                const catalogId = makeLocalCatalogModelId(model.id);
+                setSelectedModel(catalogId);
+                setResearchModel(catalogId);
+                setShowLocalModelsDrawer(false);
+                setView("chat");
+                notify(`Switched chat to on-device ${model.name}`);
+              }}
+              modelSystemPrompts={modelSystemPrompts}
+              notify={notify}
             />
           )}
         </Suspense>
@@ -2367,6 +2950,8 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               setUploadProgress((prev) => ({ ...prev, [filename]: percent }))
             }
             notify={notify}
+            modelSystemPrompts={modelSystemPrompts}
+            onEditSystemPrompt={openSystemPromptEditor}
           />
         )}
 
@@ -2456,6 +3041,23 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
             />
           </Suspense>
         )}
+
+        {promptEditorTarget && (
+          <ModelSystemPromptModal
+            open={true}
+            targetModelId={promptEditorTarget.modelId}
+            targetLabel={promptEditorTarget.label}
+            models={catalogModels}
+            providers={promptProviders}
+            prompts={modelSystemPrompts}
+            onSave={handleSaveModelSystemPrompt}
+            onDelete={handleDeleteModelSystemPrompt}
+            onClose={() => setPromptEditorTarget(null)}
+            onSelectTarget={(nextId, nextLabel) =>
+              setPromptEditorTarget({ modelId: nextId, label: nextLabel })
+            }
+          />
+        )}
       </div>
     </div>
   );
@@ -2475,6 +3077,10 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
   render() {
     if (this.state.error) {
       const msg = String(this.state.error?.message || this.state.error);
+      const isStaleBundleError =
+        /Invalid hook call|reading 'useState'|reading 'useEffect'|reading 'useContext'|Failed to fetch dynamically imported module|Loading chunk/i.test(
+          msg
+        );
       return (
         <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6 font-sans">
           <div className="max-w-[380px] w-full bg-white rounded-2xl border border-gray-200 p-6 space-y-3">
@@ -2484,10 +3090,16 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
             </pre>
             <button
               type="button"
-              onClick={() => this.setState({ error: null })}
+              onClick={() => {
+                if (isStaleBundleError) {
+                  window.location.reload();
+                } else {
+                  this.setState({ error: null });
+                }
+              }}
               className="w-full rounded-xl bg-slate-900 py-2.5 text-[13px] font-medium text-white hover:bg-slate-800 transition-colors cursor-pointer"
             >
-              Try again
+              {isStaleBundleError ? "Reload app" : "Try again"}
             </button>
           </div>
         </div>

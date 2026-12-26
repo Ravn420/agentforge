@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import api from "../api";
 import type { ProjectSummary, ProjectTaskItem } from "../hooks/useFirestoreWorkspace";
 import {
+  ASSET_COMPONENTS,
   alignNodesInParent,
   applyVariablesToTree,
   collectDocumentComponents,
@@ -50,7 +51,13 @@ import {
   scaleSpacingRecursive,
   type PrimitiveKind,
 } from "../utils/designHelpers";
-import { DesignCanvasNode } from "../components/design/DesignCanvasNode";
+import {
+  buildImageNode,
+  resolveCanvaDragNode,
+  type CanvaDragPayload,
+} from "../utils/canvaTemplates";
+import { DesignCanvasNode, type CanvasSnapGuide } from "../components/design/DesignCanvasNode";
+import { DesignFloatingToolbar } from "../components/design/DesignFloatingToolbar";
 import { DesignLayersAndAssets } from "../components/design/DesignLayersAndAssets";
 import { DesignInspectorPanel } from "../components/design/DesignInspectorPanel";
 import { DesignModelSelect, DesignProjectPicker } from "../components/design/DesignProjectPicker";
@@ -169,10 +176,21 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
   const [implementBusy, setImplementBusy] = useState(false);
   const [lastAiExplanation, setLastAiExplanation] = useState("");
   const [showDocsMenu, setShowDocsMenu] = useState(false);
+  const [confirmDeleteDocId, setConfirmDeleteDocId] = useState<string | null>(null);
+  const [mobilePromptExpanded, setMobilePromptExpanded] = useState(false);
   const [mobileDrawer, setMobileDrawer] = useState<MobileStudioDrawer>(null);
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   const [corpusEntries, setCorpusEntries] = useState<DesignCorpusEntry[]>([]);
   const [corpusBusy, setCorpusBusy] = useState(false);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [snapGuides, setSnapGuides] = useState<CanvasSnapGuide[]>([]);
+  const [floatingRect, setFloatingRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [stageWidth, setStageWidth] = useState<number>(800);
 
   const [availableGuiModels, setAvailableGuiModels] =
     useState<DesignAvailableModel[]>(FALLBACK_GUI_MODELS);
@@ -193,17 +211,50 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
   const docsMenuRef = useRef<HTMLDivElement | null>(null);
   const handledLaunchNonceRef = useRef<number>(-1);
   const scanCacheRef = useRef<Map<string, ProjectDesignScanResult>>(new Map());
+  const touchGestureRef = useRef<{
+    mode: "none" | "pan" | "pinch";
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+    startDist: number;
+    origZoom: number;
+  }>({
+    mode: "none",
+    startX: 0,
+    startY: 0,
+    origPanX: 0,
+    origPanY: 0,
+    startDist: 0,
+    origZoom: 1,
+  });
 
   useEffect(() => {
-    if (!showDocsMenu) return;
+    if (!showDocsMenu) {
+      setConfirmDeleteDocId(null);
+      return;
+    }
     const closeOnOutside = (e: MouseEvent) => {
       if (docsMenuRef.current && !docsMenuRef.current.contains(e.target as Node)) {
         setShowDocsMenu(false);
       }
     };
+    const closeOnEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowDocsMenu(false);
+    };
     window.addEventListener("mousedown", closeOnOutside);
-    return () => window.removeEventListener("mousedown", closeOnOutside);
+    window.addEventListener("keydown", closeOnEsc);
+    return () => {
+      window.removeEventListener("mousedown", closeOnOutside);
+      window.removeEventListener("keydown", closeOnEsc);
+    };
   }, [showDocsMenu]);
+
+  useEffect(() => {
+    if (!confirmDeleteDocId) return;
+    const t = window.setTimeout(() => setConfirmDeleteDocId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteDocId]);
 
   useEffect(() => {
     if (activeProject && activeProject.id !== selectedDesignProject.id) {
@@ -506,18 +557,43 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
 
   const handleDeleteSavedDocument = useCallback(
     async (docId: string) => {
+      const targetName =
+        allSavedDocs.find((d) => d.id === docId)?.name ||
+        openDocs.find((d) => d.id === docId)?.name ||
+        "design";
+
       setSavedDocs((prev) => {
         const next = prev.filter((d) => d.id !== docId);
         saveLocalDocs(next);
         return next;
       });
-      await api.deleteDesignDocument(docId).catch(() => {});
-      if (cloudSignedIn && onDeleteDesignFromCloud) {
-        await onDeleteDesignFromCloud(docId).catch(() => {});
+      closeTab(docId);
+      setConfirmDeleteDocId(null);
+
+      let serverErr: string | null = null;
+      let cloudErr: string | null = null;
+
+      try {
+        await api.deleteDesignDocument(docId);
+      } catch (err: any) {
+        serverErr = err?.message || "workspace delete failed";
       }
-      notify("Deleted saved design");
+
+      if (cloudSignedIn && onDeleteDesignFromCloud && cloudDocIds.has(docId)) {
+        try {
+          await onDeleteDesignFromCloud(docId);
+        } catch (err: any) {
+          cloudErr = err?.message || "cloud delete failed";
+        }
+      }
+
+      if (serverErr || cloudErr) {
+        notify(`Removed "${targetName}" locally (${[serverErr, cloudErr].filter(Boolean).join("; ")})`);
+      } else {
+        notify(`Deleted "${targetName}"`);
+      }
     },
-    [cloudSignedIn, notify, onDeleteDesignFromCloud]
+    [allSavedDocs, closeTab, cloudDocIds, cloudSignedIn, notify, onDeleteDesignFromCloud, openDocs]
   );
 
   const handleGenerateFirstDraft = useCallback(
@@ -638,22 +714,14 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
         onOpenCanvasPreview?.(doc.implementedPath);
         return;
       }
-      const title = doc?.name || activePage.name || "Design Canvas Preview";
+      if (!doc || !activePage || !rootNode) return;
+      const title = doc.name || activePage.name || "Design Canvas Preview";
+      const compiledHtml = compileNodeToHtmlCss(rootNode, doc.variables, title);
       const res = await fetch("/api/preview/render-doc", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          html: `<div class="p-8 max-w-6xl mx-auto space-y-6">
-            <div class="border-b pb-4">
-              <div class="text-xs uppercase tracking-wider text-indigo-600 font-semibold mb-1">AgentForge Design Studio</div>
-              <h1 class="text-2xl font-bold text-slate-900">${title}</h1>
-              <p class="text-sm text-slate-500">Rendered in responsive canvas viewport</p>
-            </div>
-            <div class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-              <div class="text-sm font-semibold text-slate-800 mb-1">Canvas Page: ${activePage.name}</div>
-              <div class="text-xs text-slate-500">Root layer width: ${rootNode?.width || 1200}px · Layers: ${(rootNode?.children || []).length}</div>
-            </div>
-          </div>`,
+          html: compiledHtml,
           title,
         }),
       });
@@ -741,8 +809,14 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
     [activePage, commitDocChange]
   );
 
+  const handleCommitSnapshot = useCallback(() => {
+    if (!doc) return;
+    setHistoryPast((h) => [...h.slice(-29), doc]);
+    setHistoryFuture([]);
+  }, [doc]);
+
   const handleUpdateNode = useCallback(
-    (nodeId: string, patch: Partial<DesignNode>) => {
+    (nodeId: string, patch: Partial<DesignNode>, recordHistory = true) => {
       commitDocChange((prev) => {
         const nextPages = prev.pages.map((p) =>
           p.id === prev.activePageId || (!prev.activePageId && p === prev.pages[0])
@@ -757,28 +831,111 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
           pages: nextPages,
           ...(prev.components ? { components: nextComponents } : {}),
         };
-      }, true);
+      }, recordHistory);
     },
     [commitDocChange]
   );
 
-  const handleInsertIntoSelected = useCallback(
-    (newNode: DesignNode) => {
+  const handleReorderChild = useCallback(
+    (parentId: string, childId: string, targetIndex: number, recordHistory = true) => {
+      updateActivePageRoot(
+        (root) =>
+          updateNodeById(root, parentId, (parent) => {
+            if (!parent.children || parent.children.length < 2) return parent;
+            const currentIdx = parent.children.findIndex((c) => c.id === childId);
+            if (currentIdx === -1 || currentIdx === targetIndex) return parent;
+            const nextChildren = [...parent.children];
+            const [item] = nextChildren.splice(currentIdx, 1);
+            nextChildren.splice(Math.max(0, Math.min(nextChildren.length, targetIndex)), 0, item);
+            return { ...parent, children: nextChildren };
+          }),
+        recordHistory
+      );
+    },
+    [updateActivePageRoot]
+  );
+
+  const handleInsertIntoTarget = useCallback(
+    (newNode: DesignNode, targetContainerId?: string, insertIndex?: number) => {
       if (!rootNode) return;
       const canContainChildren = (n: DesignNode) =>
         n.type === "FRAME" || n.type === "GROUP" || n.type === "COMPONENT" || n.type === "INSTANCE";
-      let targetContainerId = rootNode.id;
-      if (selectedNode && canContainChildren(selectedNode)) {
-        targetContainerId = selectedNode.id;
+
+      let resolvedParentId = rootNode.id;
+      if (targetContainerId) {
+        const explicit = nodeIndex.get(targetContainerId);
+        if (explicit && canContainChildren(explicit)) resolvedParentId = explicit.id;
+      } else if (selectedNode && canContainChildren(selectedNode)) {
+        resolvedParentId = selectedNode.id;
       } else if (selectedNode) {
         const parent = findParentNode(rootNode, selectedNode.id);
-        if (parent && canContainChildren(parent)) targetContainerId = parent.id;
+        if (parent && canContainChildren(parent)) resolvedParentId = parent.id;
       }
-      updateActivePageRoot((root) => insertChildNode(root, targetContainerId, newNode));
+
+      updateActivePageRoot((root) => {
+        if (typeof insertIndex === "number") {
+          return updateNodeById(root, resolvedParentId, (parent) => {
+            const kids = [...(parent.children || [])];
+            kids.splice(Math.max(0, Math.min(kids.length, insertIndex)), 0, newNode);
+            return { ...parent, children: kids };
+          });
+        }
+        return insertChildNode(root, resolvedParentId, newNode);
+      });
       setSelectedId(newNode.id);
       setSelectedIds([newNode.id]);
     },
-    [rootNode, selectedNode, updateActivePageRoot]
+    [nodeIndex, rootNode, selectedNode, updateActivePageRoot]
+  );
+
+  const handleInsertIntoSelected = useCallback(
+    (newNode: DesignNode) => handleInsertIntoTarget(newNode),
+    [handleInsertIntoTarget]
+  );
+
+  const handleToggleFreePosition = useCallback(
+    (nodeId: string) => {
+      if (!rootNode) return;
+      const node = nodeIndex.get(nodeId);
+      const parent = findParentNode(rootNode, nodeId);
+      if (!node || !parent || parent.layoutMode === "NONE") return;
+
+      const isCurrentlyFree = node.layoutPositioning === "ABSOLUTE";
+      if (isCurrentlyFree) {
+        handleUpdateNode(nodeId, { layoutPositioning: "AUTO" });
+        notify(`Switched "${node.name}" to Auto Layout flow`);
+        return;
+      }
+
+      const stageEl = stageRef.current;
+      const nodeEl = stageEl?.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement | null;
+      const parentEl = stageEl?.querySelector(`[data-node-id="${parent.id}"]`) as HTMLElement | null;
+      let nextX = node.x || 24;
+      let nextY = node.y || 24;
+      let nextW = node.width;
+      let nextH = node.height;
+      if (nodeEl && parentEl) {
+        const nr = nodeEl.getBoundingClientRect();
+        const pr = parentEl.getBoundingClientRect();
+        nextX = Math.max(0, Math.round((nr.left - pr.left) / zoom));
+        nextY = Math.max(0, Math.round((nr.top - pr.top) / zoom));
+        nextW = Math.max(24, Math.round(nr.width / zoom));
+        nextH = Math.max(16, Math.round(nr.height / zoom));
+      }
+
+      handleUpdateNode(nodeId, {
+        layoutPositioning: "ABSOLUTE",
+        x: nextX,
+        y: nextY,
+        width: nextW,
+        height: nextH,
+        ...(node.type !== "TEXT"
+          ? { layoutSizingHorizontal: "FIXED", layoutSizingVertical: "FIXED" }
+          : {}),
+      });
+      notify(`"${node.name}" unlocked for free drag placement`);
+    },
+    [handleUpdateNode, nodeIndex, notify, rootNode, zoom]
   );
 
   const handleInsertPrimitive = useCallback(
@@ -1365,6 +1522,62 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
+  const handleCanvasTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[1].clientX - e.touches[0].clientX;
+      const dy = e.touches[1].clientY - e.touches[0].clientY;
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      touchGestureRef.current = {
+        mode: "pinch",
+        startX: midX,
+        startY: midY,
+        origPanX: pan.x,
+        origPanY: pan.y,
+        startDist: Math.hypot(dx, dy) || 1,
+        origZoom: zoom,
+      };
+    } else if (e.touches.length === 1 && activeTool === "hand") {
+      touchGestureRef.current = {
+        mode: "pan",
+        startX: e.touches[0].clientX,
+        startY: e.touches[0].clientY,
+        origPanX: pan.x,
+        origPanY: pan.y,
+        startDist: 0,
+        origZoom: zoom,
+      };
+    } else {
+      touchGestureRef.current.mode = "none";
+    }
+  };
+
+  const handleCanvasTouchMove = (e: React.TouchEvent) => {
+    const g = touchGestureRef.current;
+    if (g.mode === "pinch" && e.touches.length === 2) {
+      const dx = e.touches[1].clientX - e.touches[0].clientX;
+      const dy = e.touches[1].clientY - e.touches[0].clientY;
+      const dist = Math.hypot(dx, dy) || 1;
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const nextZoom = Math.min(2, Math.max(0.25, g.origZoom * (dist / g.startDist)));
+      setZoom(Number(nextZoom.toFixed(2)));
+      setPan({
+        x: Math.round(g.origPanX + (midX - g.startX)),
+        y: Math.round(g.origPanY + (midY - g.startY)),
+      });
+    } else if (g.mode === "pan" && e.touches.length === 1) {
+      setPan({
+        x: Math.round(g.origPanX + (e.touches[0].clientX - g.startX)),
+        y: Math.round(g.origPanY + (e.touches[0].clientY - g.startY)),
+      });
+    }
+  };
+
+  const handleCanvasTouchEnd = () => {
+    touchGestureRef.current.mode = "none";
+  };
+
   const handleExportHtml = () => {
     if (!rootNode || !doc) return;
     const html = compileNodeToHtmlCss(rootNode, doc.variables, doc.name);
@@ -1459,8 +1672,10 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
       onMakeComponent: handleMakeComponent,
       onInsertComponentInstance: handleInsertComponentInstance,
       onInsertAsset: handleInsertAsset,
+      onInsertNode: handleInsertIntoSelected,
       onUpdateVariables: handleUpdateVariables,
       onExportTokens: handleExportTokens,
+      notify,
     };
   }, [
     activePage,
@@ -1475,6 +1690,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
     handleGroupNode,
     handleInsertAsset,
     handleInsertComponentInstance,
+    handleInsertIntoSelected,
     handleMakeComponent,
     handleMoveNodeToParent,
     handleMoveSibling,
@@ -1485,10 +1701,183 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
     handleToggleVisible,
     handleUpdateVariables,
     hoveredId,
+    notify,
     rootNode,
     selectedIds,
     selectedNode,
   ]);
+
+  const selectedParentNode = useMemo(
+    () => (rootNode && selectedNode && selectedNode.id !== rootNode.id ? findParentNode(rootNode, selectedNode.id) : null),
+    [rootNode, selectedNode]
+  );
+
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl || !selectedNode || !rootNode || selectedNode.id === rootNode.id || editingTextId) {
+      setFloatingRect(null);
+      return;
+    }
+
+    const measure = () => {
+      const targetEl = stageEl.querySelector(`[data-node-id="${selectedNode.id}"]`) as HTMLElement | null;
+      if (!targetEl) {
+        setFloatingRect(null);
+        return;
+      }
+      const sr = stageEl.getBoundingClientRect();
+      const tr = targetEl.getBoundingClientRect();
+      setStageWidth(stageEl.clientWidth || sr.width);
+      setFloatingRect({
+        left: tr.left - sr.left + stageEl.scrollLeft,
+        top: tr.top - sr.top + stageEl.scrollTop,
+        width: tr.width,
+        height: tr.height,
+      });
+    };
+
+    const raf = requestAnimationFrame(measure);
+    stageEl.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(raf);
+      stageEl.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [selectedNode, rootNode, editingTextId, zoom, pan, canvasRootNode]);
+
+  const findDropContainerId = useCallback(
+    (clientX: number, clientY: number): string | null => {
+      if (!rootNode) return null;
+      const canContain = (n: DesignNode) =>
+        n.type === "FRAME" || n.type === "GROUP" || n.type === "COMPONENT" || n.type === "INSTANCE";
+      const stack = document.elementsFromPoint(clientX, clientY);
+      for (const el of stack) {
+        const nodeEl = (el as HTMLElement).closest?.("[data-node-id]") as HTMLElement | null;
+        if (!nodeEl) continue;
+        const id = nodeEl.getAttribute("data-node-id");
+        if (!id) continue;
+        const candidate = nodeIndex.get(id);
+        if (candidate && canContain(candidate)) {
+          return candidate.id;
+        }
+      }
+      return rootNode.id;
+    },
+    [nodeIndex, rootNode]
+  );
+
+  const handleStageDragOver = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      const targetId = findDropContainerId(e.clientX, e.clientY);
+      if (targetId !== dropTargetId) {
+        setDropTargetId(targetId);
+      }
+    },
+    [dropTargetId, findDropContainerId]
+  );
+
+  const handleStageDrop = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      e.preventDefault();
+      const targetId = findDropContainerId(e.clientX, e.clientY) || rootNode?.id;
+      setDropTargetId(null);
+      if (!doc || !rootNode || !targetId) return;
+
+      const stageEl = stageRef.current;
+      const containerEl = stageEl?.querySelector(`[data-node-id="${targetId}"]`) as HTMLElement | null;
+      const targetNode = nodeIndex.get(targetId) || rootNode;
+
+      const insertDroppedNode = (built: DesignNode, label: string) => {
+        if (!containerEl) {
+          handleInsertIntoTarget(built, targetId);
+          notify(`Dropped ${label} into ${targetNode.name}`);
+          return;
+        }
+        const cr = containerEl.getBoundingClientRect();
+        const isFreeDrop = targetNode.layoutMode === "NONE" || e.altKey;
+        if (isFreeDrop) {
+          const dropX = Math.max(0, Math.round((e.clientX - cr.left) / zoom - built.width / 2));
+          const dropY = Math.max(0, Math.round((e.clientY - cr.top) / zoom - built.height / 2));
+          const positioned: DesignNode = {
+            ...built,
+            layoutPositioning: "ABSOLUTE",
+            x: dropX,
+            y: dropY,
+          };
+          handleInsertIntoTarget(positioned, targetId);
+          notify(`Placed ${label} on ${targetNode.name}`);
+          return;
+        }
+
+        const kidEls = Array.from(containerEl.children).filter((c) =>
+          (c as HTMLElement).hasAttribute("data-node-id")
+        ) as HTMLElement[];
+        let insertIdx = kidEls.length;
+        const isHoriz = targetNode.layoutMode === "HORIZONTAL";
+        for (let i = 0; i < kidEls.length; i++) {
+          const kr = kidEls[i].getBoundingClientRect();
+          const mid = isHoriz ? kr.left + kr.width / 2 : kr.top + kr.height / 2;
+          const ptr = isHoriz ? e.clientX : e.clientY;
+          if (ptr < mid) {
+            insertIdx = i;
+            break;
+          }
+        }
+        handleInsertIntoTarget(built, targetId, insertIdx);
+        notify(`Dropped ${label} into ${targetNode.name}`);
+      };
+
+      // 1. Handle local image files dropped onto canvas
+      const file = e.dataTransfer.files?.[0];
+      if (file && file.type.startsWith("image/")) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") {
+            const cleanName = file.name.replace(/\.[^.]+$/, "") || "Dropped Image";
+            const imgNode = buildImageNode(reader.result, doc.variables, cleanName, 360, 220);
+            insertDroppedNode(imgNode, cleanName);
+          }
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+
+      // 2. Handle Canva drawer drag payloads
+      const canvaRaw = e.dataTransfer.getData("application/x-canva-block");
+      if (canvaRaw) {
+        try {
+          const payload = JSON.parse(canvaRaw) as CanvaDragPayload;
+          const built = resolveCanvaDragNode(
+            payload,
+            doc.variables,
+            ASSET_COMPONENTS,
+            documentComponents,
+            instantiateComponentNode
+          );
+          if (built) {
+            insertDroppedNode(built, payload.name);
+            return;
+          }
+        } catch {}
+      }
+
+      // 3. Fallback legacy application/json asset drops
+      try {
+        const raw = e.dataTransfer.getData("application/json");
+        if (raw) {
+          const asset = JSON.parse(raw) as AssetComponentDefinition;
+          const found = ASSET_COMPONENTS.find((a) => a.key === asset.key);
+          if (found) {
+            insertDroppedNode(found.build(doc.variables), found.name);
+          }
+        }
+      } catch {}
+    },
+    [doc, documentComponents, findDropContainerId, handleInsertIntoTarget, nodeIndex, notify, rootNode, zoom]
+  );
 
   const inspectorPanelProps = useMemo<React.ComponentProps<typeof DesignInspectorPanel> | null>(() => {
     if (!doc || !rootNode || !selectedNode || !activePage) return null;
@@ -1599,6 +1988,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
         onDeleteSavedDoc={handleDeleteSavedDocument}
         corpusEntries={corpusEntries}
         onLoadCorpusEntry={handleLoadCorpusEntry}
+        onDeleteCorpusEntry={handleDeleteCorpusEntry}
       />
     );
   }
@@ -1606,12 +1996,12 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
   return (
     <div className="absolute inset-0 z-20 bg-slate-100 flex flex-col overflow-hidden text-slate-900">
       {/* Top Studio Header */}
-      <header className="h-12 bg-white text-slate-800 px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 border-b border-gray-200 shadow-2xs z-30 select-none">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <header className="min-h-[52px] sm:h-12 bg-white text-slate-800 px-2.5 sm:px-4 py-1 sm:py-0 flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 border-b border-gray-200 shadow-2xs z-30 select-none">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial">
           <button
             type="button"
             onClick={onBack}
-            className="w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 text-slate-700 hover:text-slate-900 text-sm font-bold flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            className="w-10 h-10 sm:w-8 sm:h-8 rounded-xl sm:rounded-lg bg-gray-100 hover:bg-gray-200 active:bg-gray-300 text-slate-700 hover:text-slate-900 text-base sm:text-sm font-bold flex items-center justify-center shrink-0 cursor-pointer transition-colors"
             title="Back to Home Dashboard"
             aria-label="Back to Home"
           >
@@ -1622,22 +2012,21 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
             value={doc.name}
             onChange={(e) => commitDocChange((prev) => ({ ...prev, name: e.target.value }), false)}
             aria-label="Design document title"
-            className="bg-transparent hover:bg-gray-100 focus:bg-white focus:ring-1 focus:ring-sky-500 rounded-md px-1.5 py-1 text-[12px] sm:text-[13px] font-bold text-slate-900 outline-none w-24 sm:w-40 truncate transition-all"
+            className="bg-transparent hover:bg-gray-100 focus:bg-white focus:ring-1 focus:ring-sky-500 rounded-md px-1.5 py-1.5 sm:py-1 text-[15px] sm:text-[13px] font-bold text-slate-900 outline-none flex-1 min-w-0 max-w-[190px] sm:max-w-none sm:w-40 truncate transition-all"
           />
 
-          <div className="flex items-center bg-gray-100 p-0.5 rounded-lg text-[10.5px] sm:text-[11px] font-semibold text-slate-600 shrink-0">
+          <div className="hidden sm:flex items-center bg-gray-100 p-0.5 rounded-lg text-[11px] font-semibold text-slate-600 shrink-0">
             <button
               type="button"
               onClick={() => handleSwitchViewport("mobile")}
-              className={`px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
+              className={`px-2 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
                 activePage.viewport === "mobile"
                   ? "bg-white text-sky-600 shadow-xs"
                   : "text-slate-500 hover:text-slate-800"
               }`}
               title="Switch to Mobile Viewport (390px)"
             >
-              <span className="hidden sm:inline">Mobile</span>
-              <span className="sm:hidden">390</span>
+              Mobile
             </button>
             <button
               type="button"
@@ -1654,15 +2043,14 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
             <button
               type="button"
               onClick={() => handleSwitchViewport("desktop")}
-              className={`px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
+              className={`px-2 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
                 activePage.viewport === "desktop"
                   ? "bg-white text-sky-600 shadow-xs"
                   : "text-slate-500 hover:text-slate-800"
               }`}
               title="Switch to Desktop Viewport (1200px)"
             >
-              <span className="hidden sm:inline">Desktop</span>
-              <span className="sm:hidden">1200</span>
+              Desktop
             </button>
           </div>
 
@@ -1726,7 +2114,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setShowLayoutGuides((g) => !g)}
@@ -1761,7 +2149,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
           <button
             type="button"
             onClick={() => setShowFirstDraftModal(true)}
-            className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#0d99ff] hover:bg-sky-500 text-white text-[11px] sm:text-[12px] font-semibold cursor-pointer shadow-xs transition-all whitespace-nowrap"
+            className="min-h-[40px] sm:min-h-0 px-2.5 py-1 sm:py-1.5 rounded-xl sm:rounded-lg bg-[#0d99ff] hover:bg-sky-500 active:bg-sky-600 text-white text-[12px] font-semibold cursor-pointer shadow-xs transition-all whitespace-nowrap"
             title="First Draft AI Generator"
           >
             <span className="hidden sm:inline">First Draft AI</span>
@@ -1791,13 +2179,13 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center bg-gray-100 rounded-lg p-0.5 border border-gray-200/80">
+          <div className="hidden sm:flex items-center bg-gray-100 rounded-lg p-0.5 border border-gray-200/80">
             <button
               type="button"
               onClick={() => setZoom((z) => Number(Math.max(0.25, z - 0.1).toFixed(2)))}
               title="Zoom Out"
               aria-label="Zoom out"
-              className="hidden sm:flex w-6 h-6 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 text-[12px] font-semibold cursor-pointer transition-colors"
+              className="flex w-6 h-6 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 text-[12px] font-semibold cursor-pointer transition-colors"
             >
               −
             </button>
@@ -1805,7 +2193,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
               type="button"
               onClick={() => fitCanvasToViewport(rootNode.width)}
               title="Fit Canvas to Screen"
-              className="px-1.5 py-0.5 rounded-md hover:bg-white text-slate-700 font-mono text-[10.5px] sm:text-[11px] font-semibold cursor-pointer tabular-nums transition-colors"
+              className="px-1.5 py-0.5 rounded-md hover:bg-white text-slate-700 font-mono text-[11px] font-semibold cursor-pointer tabular-nums transition-colors"
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -1814,7 +2202,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
               onClick={() => setZoom((z) => Number(Math.min(2, z + 0.1).toFixed(2)))}
               title="Zoom In"
               aria-label="Zoom in"
-              className="hidden sm:flex w-6 h-6 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 text-[12px] font-semibold cursor-pointer transition-colors"
+              className="flex w-6 h-6 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 text-[12px] font-semibold cursor-pointer transition-colors"
             >
               +
             </button>
@@ -1825,90 +2213,210 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
               type="button"
               onClick={() => setShowDocsMenu((v) => !v)}
               aria-expanded={showDocsMenu}
-              className="w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 text-slate-700 font-bold flex items-center justify-center cursor-pointer text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40"
+              className="w-10 h-10 sm:w-8 sm:h-8 rounded-xl sm:rounded-lg bg-gray-100 hover:bg-gray-200 active:bg-gray-300 text-slate-700 font-bold flex items-center justify-center cursor-pointer text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40"
               title="Files & Actions"
               aria-label="More menu"
             >
               •••
             </button>
             {showDocsMenu && (
-              <div
-                onClick={() => setShowDocsMenu(false)}
-                className="absolute right-0 top-full mt-1.5 w-60 bg-white text-slate-900 rounded-2xl border border-gray-200 shadow-2xl z-50 p-2 space-y-1"
-              >
-                <div className="px-2 py-1 flex items-center justify-between text-[11.5px] font-semibold text-slate-500">
-                  <span>File Actions</span>
-                  <span className="text-[10px] font-mono text-emerald-700">
-                    {cloudSignedIn ? "Cloud Sync" : "Local"}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleImplementInProject}
-                  disabled={implementBusy}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium hover:bg-gray-50 flex items-center justify-between text-slate-700 cursor-pointer disabled:opacity-50"
-                >
-                  <span>Implement in Project</span>
-                  <span className="text-[10px] text-gray-400">.tsx</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportHtml}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium hover:bg-gray-50 flex items-center justify-between text-slate-700 cursor-pointer"
-                >
-                  <span>Export HTML</span>
-                  <span className="text-[10px] text-gray-400">.html</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportTokens}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium hover:bg-gray-50 flex items-center justify-between text-slate-700 cursor-pointer"
-                >
-                  <span>Export W3C Tokens</span>
-                  <span className="text-[10px] text-gray-400">.json</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSwitchViewport(activePage.viewport === "mobile" ? "desktop" : "mobile")
-                  }
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium hover:bg-gray-50 flex items-center justify-between text-slate-700 cursor-pointer"
-                >
-                  <span>Toggle Viewport</span>
-                  <span className="text-[10px] text-gray-400">
-                    {activePage.viewport === "mobile" ? "Switch to 1200px" : "Switch to 390px"}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={openNewBlankTab}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-sky-600 hover:bg-sky-50 cursor-pointer"
-                >
-                  + New Blank Tab
-                </button>
-
-                <div className="pt-1 border-t border-gray-100">
-                  <div className="px-2 py-1 text-[10.5px] font-semibold text-slate-400">
-                    Saved Documents ({allSavedDocs.length})
-                  </div>
-                  <div className="max-h-40 overflow-y-auto space-y-0.5">
-                    {allSavedDocs.map((d) => (
-                      <div
-                        key={d.id}
-                        onClick={() => openDocumentInTab(d)}
-                        className={`px-2 py-1 rounded-md text-[11px] flex items-center justify-between gap-2 cursor-pointer ${
-                          d.id === doc.id ? "bg-sky-50 text-sky-800 font-semibold" : "hover:bg-gray-50 text-slate-700"
-                        }`}
+              <>
+                <div
+                  className="sm:hidden fixed inset-0 z-40 bg-black/35 backdrop-blur-xs"
+                  onClick={() => setShowDocsMenu(false)}
+                />
+                <div className="fixed inset-x-0 bottom-0 rounded-t-3xl sm:rounded-2xl sm:inset-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-full sm:mt-1.5 sm:w-72 bg-white text-slate-900 border-t sm:border border-gray-200 shadow-2xl z-50 p-3 sm:p-2 space-y-1 max-h-[82dvh] overflow-y-auto pb-[max(16px,env(safe-area-inset-bottom))] sm:pb-2">
+                  <div className="sm:hidden w-10 h-1 bg-slate-300 rounded-full mx-auto mb-2" />
+                  <div className="px-2 py-1 flex items-center justify-between text-[12px] sm:text-[11.5px] font-semibold text-slate-500">
+                    <span>File Actions</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10.5px] font-mono text-emerald-700">
+                        {cloudSignedIn ? "Cloud Sync" : "Local"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowDocsMenu(false)}
+                        className="sm:hidden w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center text-xs font-bold"
+                        aria-label="Close actions menu"
                       >
-                        <span className="truncate">{d.name}</span>
-                        <span className="text-[9.5px] font-mono text-slate-400 shrink-0">
-                          {cloudDocIds.has(d.id) ? "Cloud" : "Local"}
-                        </span>
-                      </div>
-                    ))}
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Mobile-only quick viewport & zoom controls */}
+                  <div className="sm:hidden px-1 py-1.5 space-y-2 border-b border-gray-100 mb-1">
+                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                      {(["mobile", "tablet", "desktop"] as const).map((vp) => (
+                        <button
+                          key={vp}
+                          type="button"
+                          onClick={() => {
+                            handleSwitchViewport(vp);
+                            setShowDocsMenu(false);
+                          }}
+                          className={`min-h-[38px] rounded-lg text-[12px] font-semibold capitalize cursor-pointer ${
+                            activePage.viewport === vp
+                              ? "bg-white text-sky-600 shadow-xs"
+                              : "text-slate-600"
+                          }`}
+                        >
+                          {vp === "mobile" ? "390px" : vp === "tablet" ? "768px" : "1200px"}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDocsMenu(false);
+                          handleOpenCanvasPreview();
+                        }}
+                        className="flex-1 min-h-[40px] rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-[12px] font-semibold cursor-pointer"
+                      >
+                        Canvas Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDocsMenu(false);
+                          handleRedo();
+                        }}
+                        disabled={historyFuture.length === 0}
+                        className="min-h-[40px] px-3 rounded-xl bg-slate-100 text-slate-700 disabled:opacity-35 text-[12px] font-semibold cursor-pointer"
+                      >
+                        Redo ↷
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDocsMenu(false);
+                      handleImplementInProject();
+                    }}
+                    disabled={implementBusy}
+                    className="w-full min-h-[42px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-xl sm:rounded-lg text-[13px] sm:text-[12px] font-medium hover:bg-gray-50 flex items-center justify-between text-slate-700 cursor-pointer disabled:opacity-50"
+                  >
+                    <span>Implement in Project</span>
+                    <span className="text-[10.5px] text-gray-400">.tsx</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDocsMenu(false);
+                      handleExportHtml();
+                    }}
+                    className="w-full min-h-[42px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-xl sm:rounded-lg text-[13px] sm:text-[12px] font-medium hover:bg-gray-50 flex items-center justify-between text-slate-700 cursor-pointer"
+                  >
+                    <span>Export HTML</span>
+                    <span className="text-[10.5px] text-gray-400">.html</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDocsMenu(false);
+                      handleExportTokens();
+                    }}
+                    className="w-full min-h-[42px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-xl sm:rounded-lg text-[13px] sm:text-[12px] font-medium hover:bg-gray-50 flex items-center justify-between text-slate-700 cursor-pointer"
+                  >
+                    <span>Export W3C Tokens</span>
+                    <span className="text-[10.5px] text-gray-400">.json</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDocsMenu(false);
+                      openNewBlankTab();
+                    }}
+                    className="w-full min-h-[42px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-xl sm:rounded-lg text-[13px] sm:text-[12px] font-medium text-sky-600 hover:bg-sky-50 cursor-pointer"
+                  >
+                    + New Blank Tab
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (confirmDeleteDocId === doc.id) {
+                        setShowDocsMenu(false);
+                        void handleDeleteSavedDocument(doc.id);
+                      } else {
+                        setConfirmDeleteDocId(doc.id);
+                      }
+                    }}
+                    className={`w-full min-h-[42px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-xl sm:rounded-lg text-[13px] sm:text-[12px] font-semibold flex items-center justify-between cursor-pointer transition-colors ${
+                      confirmDeleteDocId === doc.id
+                        ? "bg-rose-600 text-white"
+                        : "text-rose-600 hover:bg-rose-50"
+                    }`}
+                  >
+                    <span>
+                      {confirmDeleteDocId === doc.id
+                        ? `Tap again to delete "${doc.name}"`
+                        : "Delete Current Design"}
+                    </span>
+                    <span className="text-[11px]">
+                      {confirmDeleteDocId === doc.id ? "Confirm" : "🗑"}
+                    </span>
+                  </button>
+
+                  <div className="pt-1.5 border-t border-gray-100">
+                    <div className="px-2 py-1 text-[11px] font-semibold text-slate-400">
+                      Saved Designs ({allSavedDocs.length})
+                    </div>
+                    <div className="max-h-48 overflow-y-auto space-y-0.5">
+                      {allSavedDocs.map((d) => {
+                        const confirming = confirmDeleteDocId === d.id;
+                        return (
+                          <div
+                            key={d.id}
+                            className={`flex items-center gap-1 rounded-xl sm:rounded-md pr-1 ${
+                              d.id === doc.id ? "bg-sky-50" : "hover:bg-gray-50"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowDocsMenu(false);
+                                openDocumentInTab(d);
+                              }}
+                              className={`flex-1 min-w-0 min-h-[42px] sm:min-h-0 text-left px-2.5 py-1.5 text-[12.5px] sm:text-[11px] flex items-center justify-between gap-2 cursor-pointer ${
+                                d.id === doc.id ? "text-sky-800 font-semibold" : "text-slate-700"
+                              }`}
+                            >
+                              <span className="truncate">{d.name}</span>
+                              <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                                {cloudDocIds.has(d.id) ? "Cloud" : "Local"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              title={confirming ? "Tap again to delete" : `Delete ${d.name}`}
+                              aria-label={confirming ? `Confirm delete ${d.name}` : `Delete ${d.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (confirming) {
+                                  void handleDeleteSavedDocument(d.id);
+                                } else {
+                                  setConfirmDeleteDocId(d.id);
+                                }
+                              }}
+                              className={`min-h-[36px] min-w-[36px] sm:min-h-[28px] sm:min-w-[28px] px-1.5 rounded-lg text-[10.5px] font-semibold flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                                confirming
+                                  ? "bg-rose-600 text-white"
+                                  : "text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:bg-rose-100"
+                              }`}
+                            >
+                              {confirming ? "Delete?" : "✕"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
-              </div>
+              </>
             )}
           </div>
 
@@ -1921,7 +2429,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
                 ? `Implemented at ${doc.implementedPath}`
                 : "Compile & write React+Tailwind component into project"
             }
-            className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-[11.5px] font-semibold cursor-pointer shadow-xs transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-semibold cursor-pointer shadow-xs transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
           >
             <span>{implementBusy ? "Writing…" : doc.implementedPath ? "Update Code" : "Implement"}</span>
           </button>
@@ -1929,9 +2437,16 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
           <button
             type="button"
             onClick={() => persistDocument(doc, true)}
-            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-[11.5px] font-semibold cursor-pointer shadow-xs transition-colors shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500/40"
+            className="min-h-[40px] sm:min-h-0 px-3 sm:px-2.5 py-1 rounded-xl sm:rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-slate-700 text-white text-[12px] sm:text-[11.5px] font-semibold cursor-pointer shadow-xs transition-colors shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500/40"
           >
-            {cloudSignedIn ? "Save & Sync" : "Save"}
+            {cloudSignedIn ? (
+              <>
+                <span className="hidden sm:inline">Save & Sync</span>
+                <span className="sm:hidden">Save</span>
+              </>
+            ) : (
+              "Save"
+            )}
           </button>
         </div>
       </header>
@@ -1971,7 +2486,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
                   setEditingTextId(null);
                 }
               }}
-              className={`group flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] max-w-[220px] shrink-0 cursor-pointer transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40 ${
+              className={`group flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1 rounded-lg text-[12px] sm:text-[11.5px] max-w-[200px] sm:max-w-[220px] shrink-0 cursor-pointer transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40 ${
                 isActive
                   ? "bg-white border-gray-300 text-slate-900 font-semibold shadow-2xs"
                   : "bg-transparent border-transparent text-slate-500 hover:bg-white/70 hover:text-slate-800"
@@ -1990,7 +2505,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
                   closeTab(tabDoc.id);
                 }}
                 aria-label={`Close ${tabDoc.name}`}
-                className="w-5 h-5 rounded-sm hover:bg-gray-200 text-slate-400 hover:text-slate-800 flex items-center justify-center text-[11px] leading-none shrink-0 cursor-pointer transition-colors"
+                className="w-6 h-6 sm:w-5 sm:h-5 rounded-md hover:bg-gray-200 text-slate-400 hover:text-slate-800 flex items-center justify-center text-[12px] sm:text-[11px] leading-none shrink-0 cursor-pointer transition-colors"
               >
                 ×
               </button>
@@ -2002,31 +2517,37 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
           onClick={openNewBlankTab}
           title="Open new blank design tab"
           aria-label="Open new blank design tab"
-          className="px-2 py-1 rounded-lg text-[12px] font-bold text-slate-500 hover:text-slate-900 hover:bg-white/80 cursor-pointer shrink-0 transition-colors"
+          className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 px-2 py-1 rounded-lg text-[14px] sm:text-[12px] font-bold text-slate-500 hover:text-slate-900 hover:bg-white/80 cursor-pointer shrink-0 transition-colors flex items-center justify-center"
         >
           +
         </button>
       </div>
 
-      {/* Persistent Prompt + Project + Model Bar */}
-      <div className="bg-white border-b border-gray-200 px-2 sm:px-4 py-2 flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 relative z-20">
-        <DesignProjectPicker
-          selectedProject={selectedDesignProject}
-          projectsList={projectsList}
-          scanningProject={scanningProject}
-          projectScan={projectScan}
-          align="left"
-          onSelectProject={handleSelectDesignProject}
-          onRescan={handleRescanProject}
-          onCreateProject={handleCreateDesignProject}
-        />
+      {/* Persistent Prompt + Project + Model Bar (compact collapsible options on Android) */}
+      <div className="bg-white border-b border-gray-200 px-2.5 sm:px-4 py-2 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-1.5 sm:gap-2 shrink-0 relative z-20">
+        <div
+          className={`${
+            mobilePromptExpanded ? "flex" : "hidden sm:flex"
+          } flex-wrap items-center gap-1.5 sm:gap-2`}
+        >
+          <DesignProjectPicker
+            selectedProject={selectedDesignProject}
+            projectsList={projectsList}
+            scanningProject={scanningProject}
+            projectScan={projectScan}
+            align="left"
+            onSelectProject={handleSelectDesignProject}
+            onRescan={handleRescanProject}
+            onCreateProject={handleCreateDesignProject}
+          />
 
-        <DesignModelSelect
-          value={designModel}
-          models={availableGuiModels}
-          compact
-          onChange={handleSelectModelChange}
-        />
+          <DesignModelSelect
+            value={designModel}
+            models={availableGuiModels}
+            compact
+            onChange={handleSelectModelChange}
+          />
+        </div>
 
         <form
           onSubmit={(e) => {
@@ -2039,28 +2560,56 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
               autoDetectKitAndMode: true,
             });
           }}
-          className="flex-1 min-w-[210px] flex items-center gap-1.5"
+          className="flex-1 min-w-0 sm:min-w-[210px] flex items-center gap-1.5"
         >
+          <button
+            type="button"
+            onClick={() => setMobilePromptExpanded((v) => !v)}
+            aria-expanded={mobilePromptExpanded}
+            aria-label="Toggle project and model selectors"
+            title="Toggle project & model"
+            className={`sm:hidden min-h-[42px] min-w-[42px] rounded-xl border flex items-center justify-center text-[13px] shrink-0 cursor-pointer transition-colors ${
+              mobilePromptExpanded
+                ? "bg-sky-50 border-sky-300 text-sky-700"
+                : "bg-slate-50 border-slate-200 text-slate-600"
+            }`}
+          >
+            ⚙
+          </button>
           <input
             value={studioInputPrompt}
             onChange={(e) => setStudioInputPrompt(e.target.value)}
             aria-label="Design prompt"
-            placeholder={`Design a GUI for "${selectedDesignProject.name}"… (opens in new tab)`}
-            className="flex-1 min-w-0 min-h-[38px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 rounded-xl px-3 py-1.5 text-[12px] text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+            placeholder="Describe a new screen… (opens in new tab)"
+            className="flex-1 min-w-0 min-h-[42px] sm:min-h-[38px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 rounded-xl px-3 py-1.5 text-[16px] sm:text-[12px] text-slate-900 placeholder:text-slate-400 outline-none transition-all"
           />
           <button
             type="submit"
             disabled={aiBusy || scanningProject || !studioInputPrompt.trim()}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0d99ff] hover:bg-sky-600 text-white text-[12px] font-semibold disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors shrink-0 whitespace-nowrap shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
+            className="min-h-[42px] sm:min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0d99ff] hover:bg-sky-600 active:bg-sky-700 text-white text-[13px] sm:text-[12px] font-semibold disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors shrink-0 whitespace-nowrap shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
           >
-            {aiBusy ? "Designing…" : scanningProject ? "Scanning…" : "Design"}
+            {aiBusy ? "…" : scanningProject ? "…" : "Design"}
           </button>
         </form>
       </div>
 
+      {/* Non-overlapping Mobile Viewport Notice Bar */}
+      {activePage.viewport === "desktop" && (
+        <div className="sm:hidden bg-slate-900 text-white text-[11.5px] font-medium px-3 py-1.5 flex items-center justify-between gap-2 shrink-0">
+          <span className="truncate">Desktop Artboard (1200px) · Pinch to zoom</span>
+          <button
+            type="button"
+            onClick={() => handleSwitchViewport("mobile")}
+            className="text-sky-300 font-semibold underline cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            Switch to 390px
+          </button>
+        </div>
+      )}
+
       {/* Main 3-Pane Studio Body */}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
-        <aside className="hidden lg:flex lg:w-[248px] shrink-0 h-full overflow-hidden border-r border-gray-200">
+        <aside className="hidden lg:flex lg:w-[276px] shrink-0 h-full overflow-hidden border-r border-gray-200">
           <div className="w-full h-full">
             <DesignLayersAndAssets {...layersPanelProps} />
           </div>
@@ -2069,33 +2618,41 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
         <main
           ref={stageRef}
           onMouseDown={handleCanvasMouseDown}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            try {
-              const raw = e.dataTransfer.getData("application/json");
-              if (raw) handleInsertAsset(JSON.parse(raw) as AssetComponentDefinition);
-            } catch {}
+          onTouchStart={handleCanvasTouchStart}
+          onTouchMove={handleCanvasTouchMove}
+          onTouchEnd={handleCanvasTouchEnd}
+          onDragOver={handleStageDragOver}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setDropTargetId(null);
+            }
           }}
+          onDrop={handleStageDrop}
           style={{
             backgroundImage: "radial-gradient(#cbd5e1 1px, transparent 1px)",
             backgroundSize: "16px 16px",
+            touchAction: activeTool === "hand" ? "none" : "pan-x pan-y",
           }}
-          className={`flex-1 relative overflow-auto items-start justify-center p-3 sm:p-8 bg-[#f8fafc] flex ${
+          className={`flex-1 relative overflow-auto items-start justify-center p-2.5 pb-28 sm:p-8 lg:pb-8 bg-[#f8fafc] flex overscroll-contain ${
             activeTool === "hand" || spacePressed ? "cursor-grab active:cursor-grabbing" : ""
           }`}
         >
-          {activePage.viewport === "desktop" && (
-            <div className="sm:hidden absolute top-2 left-1/2 -translate-x-1/2 z-20 bg-slate-900/85 text-white text-[10.5px] font-medium px-3 py-1 rounded-lg shadow-sm flex items-center gap-1.5 whitespace-nowrap">
-              <span>Desktop Artboard (1200px)</span>
-              <button
-                type="button"
-                onClick={() => handleSwitchViewport("mobile")}
-                className="text-sky-300 font-bold underline cursor-pointer"
-              >
-                Switch to Mobile 390px
-              </button>
-            </div>
+          {/* Screen-Scale Floating Quick-Action Toolbar above selected element */}
+          {!isRootSelected && !editingTextId && activeTool === "select" && !spacePressed && (
+            <DesignFloatingToolbar
+              node={selectedNode}
+              parentNode={selectedParentNode}
+              vars={doc.variables}
+              anchorRect={floatingRect}
+              stageWidth={stageWidth}
+              onUpdateNode={handleUpdateNode}
+              onDuplicate={handleDuplicateSelected}
+              onDelete={handleDeleteSelected}
+              onMoveSibling={handleMoveSibling}
+              onToggleFreePosition={handleToggleFreePosition}
+              onStartEditText={setEditingTextId}
+              notify={notify}
+            />
           )}
 
           <div
@@ -2105,7 +2662,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
               width: canvasRootNode.width,
               minHeight: canvasRootNode.height,
             }}
-            className="transition-transform duration-75 shadow-[0_20px_50px_rgba(15,23,42,0.14)] rounded-xs mb-20 lg:mb-0"
+            className="relative transition-transform duration-75 shadow-[0_20px_50px_rgba(15,23,42,0.14)] rounded-xs mb-20 lg:mb-0"
           >
             <DesignCanvasNode
               node={canvasRootNode}
@@ -2114,6 +2671,7 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
               selectedIds={selectedIds}
               hoveredId={hoveredId}
               editingTextId={editingTextId}
+              dropTargetId={dropTargetId}
               isRoot
               parentLayout="VERTICAL"
               zoom={zoom}
@@ -2125,7 +2683,27 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
               onHover={setHoveredId}
               onStartEditText={setEditingTextId}
               onUpdateNode={handleUpdateNode}
+              onCommitSnapshot={handleCommitSnapshot}
+              onReorderChild={handleReorderChild}
+              onSnapGuidesChange={setSnapGuides}
             />
+
+            {/* Smart Alignment Snap Guides */}
+            {snapGuides.map((g, idx) =>
+              g.axis === "x" ? (
+                <div
+                  key={`gx_${idx}`}
+                  className="pointer-events-none absolute top-0 bottom-0 z-40 w-[1.5px] bg-rose-500"
+                  style={{ left: `${g.pos}px` }}
+                />
+              ) : (
+                <div
+                  key={`gy_${idx}`}
+                  className="pointer-events-none absolute left-0 right-0 z-40 h-[1.5px] bg-rose-500"
+                  style={{ top: `${g.pos}px` }}
+                />
+              )
+            )}
           </div>
         </main>
 
@@ -2144,13 +2722,16 @@ export const DesignStudioView: React.FC<DesignStudioViewProps> = ({
         inspectorProps={inspectorPanelProps}
         onToggleTool={() => {
           setActiveTool((t) => (t === "select" ? "hand" : "select"));
-          notify(activeTool === "select" ? "Pan Hand enabled" : "Select Tool enabled");
+          notify(activeTool === "select" ? "Pan mode enabled" : "Select mode enabled");
         }}
         onSetDrawer={setMobileDrawer}
         onFitCanvas={() => fitCanvasToViewport(rootNode.width)}
+        onUndo={handleUndo}
+        canUndo={historyPast.length > 0}
         onPreviewPrototype={() => setShowPrototype(true)}
         onInsertPrimitive={handleInsertPrimitive}
         onInsertAsset={handleInsertAsset}
+        onInsertNode={handleInsertIntoSelected}
       />
 
       <DesignFirstDraftModal

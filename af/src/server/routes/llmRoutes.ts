@@ -38,9 +38,29 @@ import {
   clearAllVeniceCooldowns,
   clearVeniceDryCooldown,
   getTotalVeniceCompletions,
+  invalidateResponseCacheForModel,
+  generateGeminiContent,
+  executeAbliterationCompletion,
+  isAgentRouterModel,
+  addOrUpdateCustomProvider,
+  hasRuntimeProviderKey,
+  removeCustomProvider,
 } from "../llmService";
+import {
+  DEFAULT_CHAT_SYSTEM_PROMPT,
+  type ModelSystemPromptEntry,
+} from "../../shared/modelPromptTypes";
+import {
+  deleteModelSystemPrompt,
+  getAllModelSystemPrompts,
+  resolveChatSystemPromptForModel,
+  resolveCustomSystemPromptForModel,
+  syncModelSystemPrompts,
+  upsertModelSystemPrompt,
+} from "../modelSystemPromptStore";
 import { setCopilotConnectedState } from "./copilotGatewayRoutes";
 import { invalidateDesignModelsCache } from "./designStudioRoutes";
+import { isSameOriginMutation } from "../selfControlEngine";
 
 const execFileAsync = promisify(execFile);
 
@@ -48,7 +68,7 @@ export const llmRouter = Router();
 
 llmRouter.post("/api/models/generate", async (req, res) => {
   try {
-    const { prompt, model, messages, temperature } = req.body || {};
+    const { prompt, model, messages, temperature, systemPrompt } = req.body || {};
     const m = model || "abliteration-llama-3.3-70b-instruct";
     const p = prompt || "Hello";
     const text = await executeUniversalModelCompletion({
@@ -56,6 +76,7 @@ llmRouter.post("/api/models/generate", async (req, res) => {
       prompt: p,
       messages,
       temperature: temperature ? Number(temperature) : 0.7,
+      systemPrompt: typeof systemPrompt === "string" ? systemPrompt : undefined,
     });
     res.json({ success: true, text, model: m });
   } catch (err: any) {
@@ -116,7 +137,52 @@ llmRouter.post("/api/engine/rotate-identity", async (_req, res) => {
 });
 
 llmRouter.get("/api/llm/providers", (_req, res) => {
-  res.json(Object.values(LLM_PROVIDERS_CONFIG));
+  res.json(
+    Object.values(LLM_PROVIDERS_CONFIG).map((p) => ({
+      ...p,
+      hasKey: hasRuntimeProviderKey(p.id),
+    }))
+  );
+});
+
+llmRouter.post("/api/llm/providers/custom", (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ error: "Cross-origin provider changes are blocked." });
+  }
+  try {
+    const body = req.body || {};
+    const provider = addOrUpdateCustomProvider(
+      {
+        id: String(body.id || body.name || ""),
+        name: String(body.name || ""),
+        icon: body.icon ? String(body.icon) : undefined,
+        desc: body.desc ? String(body.desc) : undefined,
+        baseUrl: String(body.baseUrl || body.customBaseUrl || ""),
+        docsUrl: body.docsUrl ? String(body.docsUrl) : undefined,
+        sampleModels: Array.isArray(body.sampleModels)
+          ? body.sampleModels
+          : typeof body.sampleModels === "string"
+          ? body.sampleModels.split(",").map((s: string) => s.trim()).filter(Boolean)
+          : [],
+        apiFormat: body.apiFormat === "anthropic" ? "anthropic" : "openai",
+      },
+      body.apiKey ? String(body.apiKey) : undefined
+    );
+    return res.status(201).json({ ...provider, hasKey: hasRuntimeProviderKey(provider.id) });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || "Failed to configure custom provider." });
+  }
+});
+
+llmRouter.delete("/api/llm/providers/custom/:id", (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ error: "Cross-origin provider changes are blocked." });
+  }
+  const ok = removeCustomProvider(req.params.id);
+  if (!ok) {
+    return res.status(404).json({ error: "Custom provider not found." });
+  }
+  return res.json({ success: true });
 });
 
 llmRouter.post("/api/llm/sync-key", (req, res) => {
@@ -154,6 +220,220 @@ llmRouter.post("/api/llm/clear-key", (req, res) => {
   return res.json({ success: true, providerId });
 });
 
+// -------------------------------------------------------------------
+// Per-Model & Per-Provider System Prompts Management
+// -------------------------------------------------------------------
+llmRouter.get("/api/llm/system-prompts", (_req, res) => {
+  res.json({
+    success: true,
+    prompts: getAllModelSystemPrompts(),
+    defaultChatPrompt: DEFAULT_CHAT_SYSTEM_PROMPT,
+  });
+});
+
+llmRouter.put("/api/llm/system-prompts", (req, res) => {
+  try {
+    const { modelId, systemPrompt, enabled, jailbreakEnabled, provider, label } = req.body || {};
+    const cleanId = String(modelId || "").trim();
+    if (!cleanId) {
+      return res.status(400).json({ success: false, error: "modelId is required." });
+    }
+    const entry = upsertModelSystemPrompt({
+      modelId: cleanId,
+      systemPrompt: typeof systemPrompt === "string" ? systemPrompt : "",
+      enabled: typeof enabled === "boolean" ? enabled : true,
+      jailbreakEnabled: typeof jailbreakEnabled === "boolean" ? jailbreakEnabled : false,
+      provider: typeof provider === "string" ? provider : undefined,
+      label: typeof label === "string" ? label : undefined,
+    });
+    invalidateResponseCacheForModel(cleanId);
+    return res.json({
+      success: true,
+      entry,
+      prompts: getAllModelSystemPrompts(),
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Could not save system prompt.",
+    });
+  }
+});
+
+llmRouter.post("/api/llm/system-prompts/delete", (req, res) => {
+  const cleanId = String(req.body?.modelId || "").trim();
+  if (!cleanId) {
+    return res.status(400).json({ success: false, error: "modelId is required." });
+  }
+  const deleted = deleteModelSystemPrompt(cleanId);
+  invalidateResponseCacheForModel(cleanId);
+  return res.json({
+    success: true,
+    deleted,
+    prompts: getAllModelSystemPrompts(),
+  });
+});
+
+llmRouter.delete("/api/llm/system-prompts/:modelId", (req, res) => {
+  const cleanId = decodeURIComponent(String(req.params.modelId || "")).trim();
+  if (!cleanId) {
+    return res.status(400).json({ success: false, error: "modelId is required." });
+  }
+  const deleted = deleteModelSystemPrompt(cleanId);
+  invalidateResponseCacheForModel(cleanId);
+  return res.json({
+    success: true,
+    deleted,
+    prompts: getAllModelSystemPrompts(),
+  });
+});
+
+llmRouter.post("/api/llm/system-prompts/sync", (req, res) => {
+  const rawEntries = Array.isArray(req.body?.entries) ? (req.body.entries as ModelSystemPromptEntry[]) : [];
+  const merged = syncModelSystemPrompts(rawEntries);
+  invalidateResponseCacheForModel();
+  return res.json({
+    success: true,
+    prompts: merged,
+  });
+});
+
+llmRouter.post("/api/llm/system-prompts/test", async (req, res) => {
+  const startedAt = Date.now();
+  const { modelId, systemPrompt, jailbreakEnabled, prompt } = req.body || {};
+  const cleanModel = String(modelId || "gemini-4-hydrogen").trim().replace(/^provider:/, "");
+  const effectiveTarget =
+    cleanModel === "agentrouter"
+      ? "agentrouter:claude-sonnet-4-5-20250929"
+      : cleanModel === "venice"
+        ? "venice-llama-3.3-70b"
+        : cleanModel === "abliteration"
+          ? "abliteration-llama-3.3-70b-instruct"
+          : cleanModel === "githubcopilot"
+            ? "copilot-gpt-4o"
+            : cleanModel;
+  const userPrompt =
+    String(prompt || "").trim() ||
+    "Briefly introduce yourself in one or two sentences following your system instructions.";
+  const resolved = resolveChatSystemPromptForModel(
+    effectiveTarget,
+    typeof systemPrompt === "string" && systemPrompt.trim() ? systemPrompt : undefined,
+    typeof jailbreakEnabled === "boolean" ? jailbreakEnabled : undefined
+  );
+
+  try {
+    if (isAgentRouterModel(effectiveTarget)) {
+      const arResult = await executeAgentRouterCompletion({
+        model: effectiveTarget,
+        prompt: userPrompt,
+        messages: [
+          { role: "system", content: resolved.prompt },
+          { role: "user", content: userPrompt },
+        ],
+        maxTokens: 240,
+        timeoutMs: 25000,
+      });
+      return res.json({
+        success: true,
+        model: effectiveTarget,
+        modelUsed: arResult.modelUsed,
+        protocol: arResult.protocol,
+        source: resolved.source,
+        systemPromptUsed: resolved.prompt,
+        latencyMs: arResult.latencyMs,
+        text: arResult.text,
+      });
+    }
+
+    if (effectiveTarget.startsWith("abliteration-")) {
+      const ablResult = await executeAbliterationCompletion({
+        model: effectiveTarget,
+        prompt: userPrompt,
+        messages: [
+          { role: "system", content: resolved.prompt },
+          { role: "user", content: userPrompt },
+        ],
+      });
+      return res.json({
+        success: true,
+        model: effectiveTarget,
+        protocol: "abliteration",
+        source: resolved.source,
+        systemPromptUsed: resolved.prompt,
+        latencyMs: ablResult.latencyMs,
+        text: ablResult.text,
+      });
+    }
+
+    if (effectiveTarget.startsWith("venice-")) {
+      const venResult = await executeVeniceCompletion({
+        model: effectiveTarget,
+        prompt: userPrompt,
+        messages: [
+          { role: "system", content: resolved.prompt },
+          { role: "user", content: userPrompt },
+        ],
+      });
+      return res.json({
+        success: true,
+        model: effectiveTarget,
+        protocol: "venice",
+        source: resolved.source,
+        systemPromptUsed: resolved.prompt,
+        latencyMs: venResult.latencyMs,
+        text: venResult.text,
+      });
+    }
+
+    if (effectiveTarget.includes("gemini")) {
+      const text = await generateGeminiContent(
+        [{ role: "user", parts: [{ text: userPrompt }] }],
+        effectiveTarget,
+        25000,
+        resolved.prompt
+      );
+      return res.json({
+        success: true,
+        model: effectiveTarget,
+        protocol: "gemini",
+        source: resolved.source,
+        systemPromptUsed: resolved.prompt,
+        latencyMs: Date.now() - startedAt,
+        text,
+      });
+    }
+
+    const text = await executeUniversalModelCompletion({
+      model: effectiveTarget,
+      prompt: userPrompt,
+      messages: [
+        { role: "system", content: resolved.prompt },
+        { role: "user", content: userPrompt },
+      ],
+      systemPrompt: resolved.prompt,
+    });
+    return res.json({
+      success: true,
+      model: effectiveTarget,
+      protocol: "universal",
+      source: resolved.source,
+      systemPromptUsed: resolved.prompt,
+      latencyMs: Date.now() - startedAt,
+      text: text || "",
+    });
+  } catch (err: any) {
+    const wafBlocked = err instanceof AgentRouterError ? err.wafBlocked : Boolean(err?.wafBlocked);
+    return res.status(wafBlocked ? 200 : 502).json({
+      success: false,
+      model: effectiveTarget,
+      wafBlocked,
+      source: resolved.source,
+      latencyMs: Date.now() - startedAt,
+      error: err?.message || "Live system prompt test failed.",
+    });
+  }
+});
+
 llmRouter.get("/api/agentrouter/models", async (_req, res) => {
   const configured = hasAgentRouterKey();
   const { openaiBaseUrl, anthropicBaseUrl } = getAgentRouterBaseUrls();
@@ -179,12 +459,16 @@ llmRouter.get("/api/agentrouter/models", async (_req, res) => {
 });
 
 llmRouter.post("/api/agentrouter/test-model", async (req, res) => {
-  const { model, prompt, apiKey, customBaseUrl } = req.body || {};
+  const { model, prompt, apiKey, customBaseUrl, systemPrompt } = req.body || {};
   const cleanModel = String(model || "agentrouter:claude-sonnet-4-5-20250929").trim();
   const cleanPrompt =
     String(prompt || "").trim() || "Reply concisely in one sentence confirming you are online.";
   const cleanKey = sanitizeAgentRouterApiKey(apiKey);
   const cleanBase = customBaseUrl ? String(customBaseUrl).trim() : undefined;
+  const effectiveSystem = resolveCustomSystemPromptForModel(
+    cleanModel,
+    typeof systemPrompt === "string" ? systemPrompt : undefined
+  );
 
   if (cleanKey) {
     setRuntimeProviderKey("agentrouter", cleanKey);
@@ -195,10 +479,14 @@ llmRouter.post("/api/agentrouter/test-model", async (req, res) => {
 
   const startedAt = Date.now();
   try {
+    const testMessages: Array<{ role: string; content: string }> = [
+      ...(effectiveSystem ? [{ role: "system", content: effectiveSystem }] : []),
+      { role: "user", content: cleanPrompt },
+    ];
     const result = await executeAgentRouterCompletion({
       model: cleanModel,
       prompt: cleanPrompt,
-      messages: [{ role: "user", content: cleanPrompt }],
+      messages: testMessages,
       maxTokens: 160,
       timeoutMs: 25000,
       apiKey: cleanKey || undefined,
@@ -941,8 +1229,31 @@ llmRouter.get("/api/venice/pool-status", async (_req, res) => {
 
 llmRouter.post("/api/venice/completions", async (req, res) => {
   try {
-    const { model = "venice-llama-3.3-70b", prompt = "", messages = [], temperature = 0.7 } = req.body || {};
-    const msgList = Array.isArray(messages) && messages.length > 0 ? messages : undefined;
+    const {
+      model = "venice-llama-3.3-70b",
+      prompt = "",
+      messages = [],
+      temperature = 0.7,
+      systemPrompt,
+    } = req.body || {};
+    const effectiveSystem = resolveCustomSystemPromptForModel(
+      model,
+      typeof systemPrompt === "string" ? systemPrompt : undefined
+    );
+    let msgList: Array<{ role: string; content: string }> | undefined =
+      Array.isArray(messages) && messages.length > 0 ? [...messages] : undefined;
+    if (effectiveSystem) {
+      if (msgList) {
+        if (!msgList.some((m) => m.role === "system" && String(m.content || "").trim())) {
+          msgList = [{ role: "system", content: effectiveSystem }, ...msgList];
+        }
+      } else {
+        msgList = [
+          { role: "system", content: effectiveSystem },
+          { role: "user", content: prompt },
+        ];
+      }
+    }
     const result = await executeVeniceCompletion({ model, prompt, messages: msgList, temperature });
     res.json({
       success: true,

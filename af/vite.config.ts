@@ -9,6 +9,9 @@ const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   return {
+    worker: {
+      format: 'es',
+    },
     plugins: [
         {
           name: 'hmr-websocket-shield',
@@ -35,17 +38,37 @@ export default defineConfig(() => {
           manifest: false,
           workbox: {
             maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+            globIgnores: ['**/*.wasm'],
           },
           devOptions: {
-            enabled: true,
-            type: 'module',
+            enabled: false,
           },
         })
     ],
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(configDir, '.'),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'd3',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+        'three',
+        'three/examples/jsm/controls/OrbitControls.js',
+        'three/examples/jsm/environments/RoomEnvironment.js',
+        '@huggingface/transformers',
+        'workbox-window',
+      ],
     },
     build: {
       rolldownOptions: {
