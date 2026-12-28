@@ -1,6 +1,7 @@
 # AgentForge — Agent Access Pack
 
-You are an external coding/research agent (Devin, Manus, Grok, Venice, CrewAI,
+You are an external coding/research agent (Devin, Manus, Grok, NVIDIA NIM,
+Venice, CrewAI,
 Muse, or similar) working on **Jay Ayres' AgentForge** for the owner,
 **Ravn420**. Read this file fully before touching code. It is the contract for
 how agents access, change, and hand back work in this repository.
@@ -33,6 +34,15 @@ Repository: https://github.com/Ravn420/agentforge (public, default branch `main`
     "rest unchanged" placeholders in changed regions.
   - **Venice (web app)** — paste/attach only. Return analysis or code in the
     reply; Sera applies it.
+  - **NVIDIA NIM (hosted model catalog, e.g. Nemotron)** — no repo,
+    browsing, or file access. Sera feeds you the relevant files/chunks;
+    return analysis, a spec, or complete replacement code or a precise
+    diff, and Sera applies it on an `agent/nim-<task>` branch. Default
+    model is `nvidia/nemotron-3.5-lightning-30b-a3b`;
+    `nvidia/nemotron-3-ultra-550b-a55b` is for hard reasoning. Short
+    tasks use no-thinking mode; reasoning tasks need a generous token
+    cap or thinking consumes the whole answer. Never ask for or accept
+    an NVIDIA API key in a brief.
   - **CrewAI (local crew)** — reads Sera's local clone; research/writing
     output only unless the brief says otherwise.
 - **Secrets:** never commit API keys, Firebase credentials beyond the public
