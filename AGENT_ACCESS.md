@@ -1,7 +1,7 @@
 # Agent access — start here
 
-External agents (Devin, Manus, Grok, Venice, CrewAI, Muse) working on
-AgentForge for the owner, **Ravn420**:
+External agents (Devin, Manus, Grok, NVIDIA NIM, Venice, CrewAI,
+Claude) working on AgentForge for the owner, **Ravn420**:
 
 1. **The app is in [`af/`](af/).** Read **[`af/AGENTS.md`](af/AGENTS.md)**
    fully before touching code — it is the access pack: how you may read and
