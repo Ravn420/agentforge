@@ -1284,7 +1284,7 @@ androidReforgeRouter.post("/api/android-reforge/export-android-project", async (
     const rawUrl = String(req.body?.appUrl || "").trim();
     const targetUrl = /^https?:\/\//i.test(rawUrl)
       ? rawUrl
-      : "https://ais-pre-2a2fxv5lmln5iaonrglnsb-884646001329.asia-southeast1.run.app";
+      : "https://agentforge.vercel.app";
 
     const safeAppName = "AgentForge";
     const packageId = "com.agentforge.app";

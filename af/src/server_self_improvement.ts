@@ -6,6 +6,7 @@ import { GoogleGenAI } from "@google/genai";
 import {
   CANDIDATE_MODELS,
   executeUniversalModelCompletion,
+  executeFreePublicOpenAICompletion,
   fetchWithTimeout,
 } from "./server/llmService";
 
@@ -70,44 +71,96 @@ function veniceComplete(prompt: string, purpose = "model"): Promise<{ text: stri
 async function completeSelfImproveModel(
   prompt: string,
   ai?: GoogleGenAI | null,
-  purpose = "model"
+  purpose = "model",
+  maxRetries = 3
 ): Promise<{ text: string; model: string }> {
   const started = Date.now();
-  try {
-    return await veniceComplete(prompt, purpose);
-  } catch (veniceErr: any) {
-    if (ai) {
-      for (const modelName of CANDIDATE_MODELS) {
-        try {
-          const res = await fetchWithTimeout(
-            ai.models.generateContent({
-              model: modelName,
-              contents: prompt,
-            }),
-            35000
-          );
-          const txt = String(res?.text || "").trim();
-          if (txt) {
-            activeTrace?.calls.push({ purpose: `${purpose}:${modelName}`, latencyMs: Date.now() - started, ok: true });
-            return { text: txt, model: modelName };
-          }
-        } catch { /* try next Gemini model */ }
-      }
-    }
+  
+  // Enhanced retry logic for self-improvement with model fallback
+  let lastError: any = null;
+  let retryCount = 0;
+  
+  // Try multiple model strategies in order of reliability
+  while (retryCount < maxRetries) {
     try {
-      const universal = await executeUniversalModelCompletion({
-        model: "gemini-4-hydrogen",
-        prompt,
-        temperature: 0.2,
-      });
-      if (universal && universal.trim()) {
-        activeTrace?.calls.push({ purpose: `${purpose}:fallback`, latencyMs: Date.now() - started, ok: true });
-        return { text: universal.trim(), model: "universal-fallback" };
+      // Strategy 1: Try Venice first (primary)
+      if (retryCount === 0) {
+        const result = await veniceComplete(prompt, purpose);
+        activeTrace?.calls.push({ purpose: `${purpose}:venice`, latencyMs: Date.now() - started, ok: true });
+        return result;
       }
-    } catch { /* throw original error */ }
-    activeTrace?.calls.push({ purpose: `${purpose}:failed`, latencyMs: Date.now() - started, ok: false });
-    throw veniceErr;
+      
+      // Strategy 2: Try Gemini models with specific error handling
+      if (ai && retryCount < 2) {
+        for (const modelName of CANDIDATE_MODELS) {
+          try {
+            const res = await fetchWithTimeout(
+              ai.models.generateContent({
+                model: modelName,
+                contents: prompt,
+              }),
+              35000
+            );
+            const txt = String(res?.text || "").trim();
+            if (txt) {
+              activeTrace?.calls.push({ purpose: `${purpose}:${modelName}`, latencyMs: Date.now() - started, ok: true });
+              return { text: txt, model: modelName };
+            }
+          } catch (geminiErr: any) {
+            lastError = geminiErr;
+            // Don't fail fast on Gemini; continue to try next model
+            continue;
+          }
+        }
+      }
+      
+      // Strategy 3: Fallback to Universal completion
+      try {
+        const universal = await executeUniversalModelCompletion({
+          model: "gemini-4-hydrogen",
+          prompt,
+          temperature: 0.2,
+        });
+        if (universal && universal.trim()) {
+          activeTrace?.calls.push({ purpose: `${purpose}:fallback`, latencyMs: Date.now() - started, ok: true });
+          return { text: universal.trim(), model: "universal-fallback" };
+        }
+      } catch (fallbackErr: any) {
+        lastError = fallbackErr;
+        // Continue trying other fallback strategies
+      }
+      
+      // Strategy 4: Try free public models as last resort
+      try {
+        const freeResponse = await executeFreePublicOpenAICompletion([
+          { role: "user", content: prompt }
+        ], 0.7, 25000);
+        if (freeResponse && freeResponse.trim()) {
+          activeTrace?.calls.push({ purpose: `${purpose}:free-public`, latencyMs: Date.now() - started, ok: true });
+          return { text: freeResponse.trim(), model: "free-public-openai" };
+        }
+      } catch (freeErr: any) {
+        lastError = freeErr;
+      }
+      
+      // If we reached here, try again with exponential backoff
+      if (retryCount < maxRetries - 1) {
+        const backoffTime = Math.pow(2, retryCount) * 1000; // 1s, 2s, 4s
+        await new Promise(resolve => setTimeout(resolve, backoffTime));
+      }
+      
+    } catch (error: any) {
+      lastError = error;
+      // Log the specific error for debugging
+      console.error(`Model completion attempt ${retryCount + 1} failed for purpose "${purpose}":`, error.message || error);
+    }
+    
+    retryCount++;
   }
+  
+  // Final fallback - return the last error with detailed trace
+  activeTrace?.calls.push({ purpose: `${purpose}:final-fallback`, latencyMs: Date.now() - started, ok: false });
+  throw lastError || new Error(`All model completion attempts failed for purpose "${purpose}"`);
 }
 
 function jsonObjects(text: string): string[] {
@@ -292,7 +345,7 @@ async function selectTarget(
       "Candidate files:",
       ...top.map((c, idx) => `${idx + 1}. ${c.rel} (score ${c.score.toFixed(1)}): ${c.preview}`),
     ].join("\n");
-    const pickedReply = await completeSelfImproveModel(pickerPrompt, ai, "locate");
+    const pickedReply = await completeSelfImproveModel(pickerPrompt, ai, "locate", 3);
     const objects = jsonObjects(pickedReply.text);
     for (let i = objects.length - 1; i >= 0; i--) {
       try {
@@ -840,7 +893,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
         `File: ${target.rel}`,
         "Excerpt:",
         target.excerpt,
-      ].join("\n"), ai, "analysis");
+      ].join("\n"), ai, "analysis", 3);
       analysis = parseAnalysis(analysisReply.text);
       if (!analysis) proposalNote = "Model did not return an analysis, so no patch was written.";
       else {
@@ -875,7 +928,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
         `File: ${target.rel}`,
         "Excerpt:",
         target.excerpt,
-      ].join("\n"), ai, "brainstorm");
+      ].join("\n"), ai, "brainstorm", 3);
       const ideas = parseIdeas(ideasReply.text);
       if (ideas.length < 2) {
         proposalNote = "Model did not return two distinct approaches, so no patch was written.";
@@ -902,7 +955,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
             prior,
             `User request: ${request}`,
             ...ideas.map((idea, index) => `${index}. ${idea.title}: ${idea.approach} Risk: ${idea.risk || "not stated"}`),
-          ].join("\n"), ai, "best");
+          ].join("\n"), ai, "best", 3);
           const pick = parsePick(pickReply.text, ideas.length);
           if (!pick) {
             proposalNote = "Model did not compare the approaches, so no patch was written.";
@@ -943,7 +996,7 @@ async function executeCrewAISelfImprovementLoop(job: SelfImprovementJob, ai?: Go
       target.excerpt,
     ].join("\n");
     try {
-      const reply = await completeSelfImproveModel(researchPrompt, ai, "patch");
+      const reply = await completeSelfImproveModel(researchPrompt, ai, "patch", 3);
       proposal = parseProposal(reply.text);
       proposalNote = proposal?.summary || "Model replied, but not with a usable change.";
     } catch (err: any) {
