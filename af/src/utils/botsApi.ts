@@ -1,6 +1,9 @@
 import type {
   ApprovalPolicy,
   ApprovalRequest,
+  BotAgentCard,
+  BotCapabilityRecommendation,
+  BotEvalCase,
   BotGroupChat,
   BotKanbanItem,
   BotPlatform,
@@ -20,11 +23,13 @@ import type {
   JanitorBotReport,
   KanbanColumn,
   KanbanTaskDetail,
+  LinkPreviewMeta,
   ManagerDelegationRun,
   OfficeEvent,
   OfficePodLayout,
   OfficeRuntimeState,
   OfficeThemeId,
+  TeamCapabilityRecommendation,
 } from "../shared/botTypes";
 import type {
   FinchAdoptTaskResult,
@@ -61,10 +66,39 @@ async function botFetch<T>(url: string, init?: RequestInit): Promise<T> {
 export const botsApi = {
   snapshot: () => botFetch<BotsSnapshot>("/api/bots/snapshot"),
 
-  createBot: (payload: Partial<BotProfile> & { name: string; role: string }) =>
+  createBot: (
+    payload: Partial<BotProfile> & { name: string; role: string; taskContext?: string; autoAssign?: boolean }
+  ) =>
     botFetch<BotProfile>("/api/bots", { method: "POST", body: JSON.stringify(payload) }),
 
-  updateBot: (id: string, patch: Partial<BotProfile>) =>
+  recommendBotCapabilities: (payload: {
+    name?: string;
+    role?: string;
+    description?: string;
+    taskContext?: string;
+    isManager?: boolean;
+  }) =>
+    botFetch<{ type: "bot"; recommendation: BotCapabilityRecommendation }>(
+      "/api/bots/recommend-capabilities",
+      { method: "POST", body: JSON.stringify({ type: "bot", ...payload }) }
+    ),
+
+  recommendTeamCapabilities: (payload: {
+    name?: string;
+    taskFocus?: string;
+    missionPrompt?: string;
+    mode?: BotTeamMode;
+    memberBotIds?: string[];
+  }) =>
+    botFetch<{ type: "team"; recommendation: TeamCapabilityRecommendation }>(
+      "/api/bots/recommend-capabilities",
+      { method: "POST", body: JSON.stringify({ type: "team", ...payload }) }
+    ),
+
+  updateBot: (
+    id: string,
+    patch: Partial<Omit<BotProfile, "enabledTools">> & { enabledTools?: string[] | null }
+  ) =>
     botFetch<BotProfile>(`/api/bots/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
@@ -78,6 +112,26 @@ export const botsApi = {
       method: "POST",
       body: JSON.stringify({ prompt, platform }),
     }),
+
+  getAgentCard: (id: string) =>
+    botFetch<BotAgentCard>(`/api/bots/${encodeURIComponent(id)}/agent-card`),
+
+  syncBotIdentity: (id: string) =>
+    botFetch<{ success: boolean; files: string[] }>(
+      `/api/bots/${encodeURIComponent(id)}/sync-identity`,
+      { method: "POST" }
+    ),
+
+  runBotEval: (botId: string, evalId: string) =>
+    botFetch<{ evalCase: BotEvalCase; run: BotRunResult }>(
+      `/api/bots/${encodeURIComponent(botId)}/evals/${encodeURIComponent(evalId)}/run`,
+      { method: "POST" }
+    ),
+
+  getLinkPreview: (url: string) =>
+    botFetch<{ preview: LinkPreviewMeta }>(
+      `/api/bots/link-preview?url=${encodeURIComponent(url)}`
+    ),
 
   listWorkspace: (botId: string) =>
     botFetch<{ files: BotWorkspaceFileMeta[] }>(`/api/bots/${encodeURIComponent(botId)}/workspace`),
@@ -168,6 +222,7 @@ export const botsApi = {
     mode: BotTeamMode;
     leadBotId?: string;
     members: BotTeamMember[];
+    allowedTools?: string[] | null;
   }) =>
     botFetch<BotTeam>("/api/bots/teams", {
       method: "POST",
@@ -184,6 +239,7 @@ export const botsApi = {
       mode: BotTeamMode;
       leadBotId: string;
       members: BotTeamMember[];
+      allowedTools: string[] | null;
     }>
   ) =>
     botFetch<BotTeam>(`/api/bots/teams/${encodeURIComponent(id)}`, {

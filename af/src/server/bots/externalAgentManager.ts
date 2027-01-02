@@ -2,6 +2,7 @@ import { loadBotsStore, mutateBotsStore } from "./botStore";
 import { ManusAdapter } from "./externalAgents/manusAdapter";
 import { A2AAdapter } from "./externalAgents/a2aAdapter";
 import { LlmAgentAdapter } from "./externalAgents/llmAgentAdapter";
+import { getManusPoolStatus } from "../manusPool";
 import type {
   ExternalAgentConfig,
   ExternalAgentTaskRecord,
@@ -42,7 +43,14 @@ function getAdapter(agentType: ExternalAgentType) {
 
 export function getExternalAgentConfig(): ExternalAgentConfig {
   const store = loadBotsStore();
+  const manusPool = getManusPoolStatus();
   const manusKey = process.env.MANUS_API_KEY || process.env.MANUS_KEY || "";
+  const manusMasked =
+    manusPool.totalAccounts > 0
+      ? `${manusPool.activeCount}/${manusPool.totalAccounts} accounts (${manusPool.pool[0]?.maskedKey || "pool"})`
+      : manusKey
+        ? `sk-manus-...${manusKey.slice(-4)}`
+        : undefined;
   const grokKey = process.env.XAI_API_KEY || process.env.GROK_API_KEY || "";
   const openaiKey = process.env.OPENAI_API_KEY || "";
   const anthropicKey = process.env.ANTHROPIC_API_KEY || "";
@@ -59,7 +67,7 @@ export function getExternalAgentConfig(): ExternalAgentConfig {
     deepseekEnabled: store.externalAgentConfig?.deepseekEnabled ?? true,
     mistralEnabled: store.externalAgentConfig?.mistralEnabled ?? true,
     a2aEnabled: store.externalAgentConfig?.a2aEnabled ?? true,
-    manusApiKeyMasked: manusKey ? `sk-manus-...${manusKey.slice(-4)}` : undefined,
+    manusApiKeyMasked: manusMasked,
     grokApiKeyMasked: grokKey ? `xai-...${grokKey.slice(-4)}` : undefined,
     openaiApiKeyMasked: openaiKey ? `sk-proj-...${openaiKey.slice(-4)}` : undefined,
     anthropicApiKeyMasked: anthropicKey ? `sk-ant-...${anthropicKey.slice(-4)}` : undefined,

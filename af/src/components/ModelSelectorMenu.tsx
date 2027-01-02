@@ -24,12 +24,13 @@ export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
   modelSystemPrompts,
   onEditSystemPrompt,
 }) => {
-  const [filterCat, setFilterCat] = useState<"all" | "local" | "free" | "agentrouter" | "venice" | "copilot" | "hosted">("all");
+  const [filterCat, setFilterCat] = useState<"all" | "local" | "free" | "manus" | "agentrouter" | "venice" | "copilot" | "hosted">("all");
   const [search, setSearch] = useState("");
 
   const filtered = models.filter((m) => {
     if (filterCat === "local" && m.badge !== "Local") return false;
     if (filterCat === "free" && m.badge !== "Free") return false;
+    if (filterCat === "manus" && m.badge !== "Manus") return false;
     if (filterCat === "agentrouter" && m.badge !== "AgentRouter") return false;
     if (filterCat === "venice" && m.badge !== "Venice") return false;
     if (filterCat === "copilot" && m.badge !== "Copilot") return false;
@@ -51,6 +52,7 @@ export const ModelSelectorMenu: React.FC<ModelSelectorMenuProps> = ({
     { id: "all", label: "All", count: models.length },
     ...(localCount > 0 ? [{ id: "local" as const, label: "On-Device", count: localCount }] : []),
     { id: "free", label: "Free", count: models.filter((m) => m.badge === "Free").length },
+    { id: "manus", label: "Manus", count: models.filter((m) => m.badge === "Manus").length },
     { id: "agentrouter", label: "AgentRouter", count: models.filter((m) => m.badge === "AgentRouter").length },
     { id: "venice", label: "Venice", count: models.filter((m) => m.badge === "Venice").length },
     { id: "copilot", label: "Copilot", count: models.filter((m) => m.badge === "Copilot").length },

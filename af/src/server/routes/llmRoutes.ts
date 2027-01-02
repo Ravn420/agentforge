@@ -47,6 +47,19 @@ import {
   removeCustomProvider,
 } from "../llmService";
 import {
+  addManusAccounts,
+  clearAllManusCooldowns,
+  executeManusCompletion,
+  executeManusCompletionAllAccounts,
+  getManusPoolStatus,
+  isManusModel,
+  parseBulkManusKeyEntries,
+  removeManusAccount,
+  rotateManusAccountCursor,
+  updateManusAccount,
+  verifyManusApiKey,
+} from "../manusPool";
+import {
   DEFAULT_CHAT_SYSTEM_PROMPT,
   type ModelSystemPromptEntry,
 } from "../../shared/modelPromptTypes";
@@ -185,7 +198,10 @@ llmRouter.delete("/api/llm/providers/custom/:id", (req, res) => {
   return res.json({ success: true });
 });
 
-llmRouter.post("/api/llm/sync-key", (req, res) => {
+llmRouter.post("/api/llm/sync-key", async (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ success: false, message: "Cross-origin key updates are blocked." });
+  }
   const providerId = String(req.body?.providerId || "").trim().toLowerCase();
   const rawApiKey = String(req.body?.apiKey || "").trim();
   const apiKey = providerId === "agentrouter" ? sanitizeAgentRouterApiKey(rawApiKey) : rawApiKey;
@@ -197,6 +213,12 @@ llmRouter.post("/api/llm/sync-key", (req, res) => {
     return res.status(400).json({ success: false, message: "API key is required." });
   }
   setRuntimeProviderKey(providerId, apiKey);
+  if (providerId === "manus") {
+    const entries = parseBulkManusKeyEntries(apiKey, "Manus Account");
+    if (entries.length > 0) {
+      await addManusAccounts(entries, { verify: false });
+    }
+  }
   if (providerId === "agentrouter") {
     if (customBaseUrl !== undefined) {
       setRuntimeAgentRouterBaseUrl(customBaseUrl);
@@ -305,13 +327,15 @@ llmRouter.post("/api/llm/system-prompts/test", async (req, res) => {
   const effectiveTarget =
     cleanModel === "agentrouter"
       ? "agentrouter:claude-sonnet-4-5-20250929"
-      : cleanModel === "venice"
-        ? "venice-llama-3.3-70b"
-        : cleanModel === "abliteration"
-          ? "abliteration-llama-3.3-70b-instruct"
-          : cleanModel === "githubcopilot"
-            ? "copilot-gpt-4o"
-            : cleanModel;
+      : cleanModel === "manus"
+        ? "manus-1.6"
+        : cleanModel === "venice"
+          ? "venice-llama-3.3-70b"
+          : cleanModel === "abliteration"
+            ? "abliteration-llama-3.3-70b-instruct"
+            : cleanModel === "githubcopilot"
+              ? "copilot-gpt-4o"
+              : cleanModel;
   const userPrompt =
     String(prompt || "").trim() ||
     "Briefly introduce yourself in one or two sentences following your system instructions.";
@@ -362,6 +386,27 @@ llmRouter.post("/api/llm/system-prompts/test", async (req, res) => {
         systemPromptUsed: resolved.prompt,
         latencyMs: ablResult.latencyMs,
         text: ablResult.text,
+      });
+    }
+
+    if (isManusModel(effectiveTarget)) {
+      const manusResult = await executeManusCompletion({
+        model: effectiveTarget,
+        prompt: userPrompt,
+        messages: [
+          { role: "system", content: resolved.prompt },
+          { role: "user", content: userPrompt },
+        ],
+        systemPrompt: resolved.prompt,
+      });
+      return res.json({
+        success: true,
+        model: effectiveTarget,
+        protocol: `manus (${manusResult.accountUsed.label})`,
+        source: resolved.source,
+        systemPromptUsed: resolved.prompt,
+        latencyMs: manusResult.latencyMs,
+        text: manusResult.text,
       });
     }
 
@@ -622,6 +667,47 @@ llmRouter.post("/api/llm/test-provider", async (req, res) => {
       return res.status(503).json({
         success: false,
         message: "Venice.ai requires an API key or an active local Venice bridge.",
+      });
+    }
+
+    if (providerId === "manus") {
+      if (!cleanKey) {
+        const status = getManusPoolStatus();
+        if (status.activeCount > 0) {
+          return res.json({
+            success: true,
+            providerId: provider.id,
+            name: provider.name,
+            modelCount: provider.sampleModels.length,
+            sampleModels: provider.sampleModels,
+            message: `Manus multi-account pool active (${status.activeCount}/${status.totalAccounts} account(s) ready).`,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        return res.status(400).json({
+          success: false,
+          message: "Enter one or more Manus API keys to verify and add to the pool.",
+        });
+      }
+
+      const entries = parseBulkManusKeyEntries(cleanKey, "Manus Account");
+      const out = await addManusAccounts(entries, { verify: true, skipVerifyOnUnreachable: false });
+      const activeTotal = out.poolStatus.activeCount;
+      const acceptedCount = out.added.length + out.updated.length;
+      if (acceptedCount === 0 && out.rejected.length > 0) {
+        return res.status(401).json({
+          success: false,
+          message: out.rejected[0].reason || "Manus API key verification failed.",
+        });
+      }
+      return res.json({
+        success: true,
+        providerId: provider.id,
+        name: provider.name,
+        modelCount: provider.sampleModels.length,
+        sampleModels: provider.sampleModels,
+        message: `Verified & added ${acceptedCount} Manus account(s). ${activeTotal} account(s) active in pool.`,
+        timestamp: new Date().toISOString(),
       });
     }
 
@@ -1378,3 +1464,190 @@ llmRouter.post("/api/venice/clear-cooldowns", (_req, res) => {
     message: "Cooldowns cleared for Venice accounts in pool.",
   });
 });
+
+// -------------------------------------------------------------------
+// Manus AI Multi-Account Pool Endpoints
+// -------------------------------------------------------------------
+llmRouter.get("/api/manus/pool-status", (_req, res) => {
+  res.json(getManusPoolStatus());
+});
+
+llmRouter.post("/api/manus/accounts", async (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ success: false, message: "Cross-origin Manus pool changes are blocked." });
+  }
+  const { label, apiKey, apiKeys, verify } = req.body || {};
+  const entries = Array.isArray(apiKeys)
+    ? apiKeys
+        .map((item: any, idx: number) => ({
+          label: typeof item === "object" && item?.label ? String(item.label) : (label ? `${label} #${idx + 1}` : undefined),
+          apiKey: typeof item === "object" ? String(item?.apiKey || item?.key || "") : String(item || ""),
+        }))
+        .filter((e) => e.apiKey.trim())
+    : parseBulkManusKeyEntries(String(apiKey || ""), String(label || "").trim() || "Manus Account");
+
+  if (entries.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "Provide at least one Manus API key (paste one key or multiple keys separated by newlines/commas).",
+    });
+  }
+
+  try {
+    const result = await addManusAccounts(entries, {
+      verify: verify !== false,
+      skipVerifyOnUnreachable: verify === "offline_ok",
+    });
+    const accepted = result.added.length + result.updated.length;
+    if (accepted === 0 && result.rejected.length > 0) {
+      return res.status(401).json({
+        success: false,
+        ...result,
+        message: result.rejected[0].reason || "No valid Manus API keys were verified.",
+      });
+    }
+    return res.json({
+      success: true,
+      ...result,
+      message:
+        result.rejected.length > 0
+          ? `Added/updated ${accepted} Manus account(s); ${result.rejected.length} rejected (${result.rejected[0].reason}).`
+          : `Added/updated ${accepted} Manus account(s). ${result.poolStatus.activeCount} account(s) active.`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      message: err?.message || "Failed to register Manus account(s).",
+    });
+  }
+});
+
+llmRouter.patch("/api/manus/accounts/:id", async (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ success: false, message: "Cross-origin Manus pool changes are blocked." });
+  }
+  const id = String(req.params.id || "").trim();
+  const { enabled, label, resetStatus } = req.body || {};
+  const updated = updateManusAccount(id, {
+    enabled: typeof enabled === "boolean" ? enabled : undefined,
+    label: typeof label === "string" ? label : undefined,
+    resetStatus: Boolean(resetStatus),
+  });
+  if (!updated) {
+    return res.status(404).json({ success: false, message: "Manus account not found." });
+  }
+  return res.json({
+    success: true,
+    account: updated,
+    poolStatus: getManusPoolStatus(),
+    message: `Updated ${updated.label}.`,
+  });
+});
+
+llmRouter.delete("/api/manus/accounts/:id", (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ success: false, message: "Cross-origin Manus pool changes are blocked." });
+  }
+  const id = String(req.params.id || "").trim();
+  const removed = removeManusAccount(id);
+  if (!removed) {
+    return res.status(404).json({ success: false, message: "Manus account not found." });
+  }
+  return res.json({
+    success: true,
+    poolStatus: getManusPoolStatus(),
+    message: "Manus account removed from pool.",
+  });
+});
+
+llmRouter.post("/api/manus/rotate", (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ success: false, message: "Cross-origin Manus pool changes are blocked." });
+  }
+  const nextAcc = rotateManusAccountCursor();
+  if (!nextAcc) {
+    return res.status(400).json({ success: false, message: "No active Manus accounts available to rotate." });
+  }
+  return res.json({
+    success: true,
+    activeAccount: nextAcc,
+    poolStatus: getManusPoolStatus(),
+    message: `Rotated Manus cursor to ${nextAcc.label} (${nextAcc.maskedKey}).`,
+  });
+});
+
+llmRouter.post("/api/manus/clear-cooldowns", (req, res) => {
+  if (!isSameOriginMutation(req)) {
+    return res.status(403).json({ success: false, message: "Cross-origin Manus pool changes are blocked." });
+  }
+  const cleared = clearAllManusCooldowns();
+  return res.json({
+    success: true,
+    cleared,
+    poolStatus: getManusPoolStatus(),
+    message: `Reset status on ${cleared} Manus account(s).`,
+  });
+});
+
+llmRouter.post("/api/manus/completions", async (req, res) => {
+  const {
+    model = "manus-1.6",
+    prompt = "",
+    messages = [],
+    systemPrompt,
+    mode = "pool",
+    accountId,
+  } = req.body || {};
+
+  const effectiveSystem = resolveCustomSystemPromptForModel(
+    model,
+    typeof systemPrompt === "string" ? systemPrompt : undefined
+  );
+
+  try {
+    if (mode === "all") {
+      const fanOut = await executeManusCompletionAllAccounts({
+        model,
+        prompt: String(prompt || ""),
+        messages: Array.isArray(messages) ? messages : undefined,
+        systemPrompt: effectiveSystem || undefined,
+      });
+      return res.json({
+        success: true,
+        mode: "all",
+        model,
+        ...fanOut,
+        poolStatus: getManusPoolStatus(),
+      });
+    }
+
+    const result = await executeManusCompletion({
+      model,
+      prompt: String(prompt || ""),
+      messages: Array.isArray(messages) ? messages : undefined,
+      systemPrompt: effectiveSystem || undefined,
+      accountId: typeof accountId === "string" && accountId.trim() ? accountId.trim() : undefined,
+    });
+    return res.json({
+      success: true,
+      mode: "pool",
+      model,
+      text: result.text,
+      taskId: result.taskId,
+      accountUsed: result.accountUsed,
+      swapped: result.swapped,
+      latencyMs: result.latencyMs,
+      poolStatus: getManusPoolStatus(),
+    });
+  } catch (err: any) {
+    return res.status(503).json({
+      success: false,
+      error: err?.message || "Manus completion failed.",
+      poolStatus: getManusPoolStatus(),
+    });
+  }
+});
+
+// Keep verifyManusApiKey referenced so unused import lint stays clean if needed
+void verifyManusApiKey;
+

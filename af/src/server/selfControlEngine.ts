@@ -18,21 +18,32 @@ import {
   removeCustomProvider,
   setRuntimeProviderKey,
 } from "./llmService";
+import { addManusAccounts, parseBulkManusKeyEntries } from "./manusPool";
 import {
   getAllModelSystemPrompts,
   upsertModelSystemPrompt,
 } from "./modelSystemPromptStore";
 import {
   addBrainEntry,
+  buildDefaultBotIdentity,
   cleanupAllResidualFiles,
   deleteBrainEntry,
   listKanbanItems,
   loadBotsStore,
   makeBotId,
   mutateBotsStore,
+  sanitizeBotIdentity,
   sanitizeIdentifier,
   setOfficePaused,
+  syncBotIdentityFiles,
 } from "./bots/botStore";
+import {
+  buildCompactCapabilityCatalogPrompt,
+  mergeBotCapabilities,
+  recommendTeamCapabilities,
+  sanitizeSkillIdList,
+  sanitizeToolIdsWithReport,
+} from "./bots/capabilityMatcher";
 import {
   dispatchNextQueuedKanbanTask,
   runBotRoutineNow,
@@ -314,17 +325,19 @@ export function buildAppSelfAwarenessPrompt(): string {
     `- Group chats (${s.groupChats.length}): ${s.groupChats.map((g) => `${g.id}:"${g.title}"`).join(", ") || "none"}`,
     `- Pending approvals: ${s.pendingApprovalsCount} | Office paused: ${s.officePaused ? "yes" : "no"}`,
     `- Custom system prompt overrides: ${s.customSystemPromptsCount}`,
+    buildCompactCapabilityCatalogPrompt(),
     "",
     "How to execute actions:",
     "When the user asks you to perform an action in AgentForge (create a bot/team, add/configure an LLM provider, delegate a goal to the Manager bot, add a Brain note, create/move a Kanban task, create a routine, update a model system prompt, navigate to a view, select a model, pause/resume office, sweep residual files, etc.), emit one or more fenced ```app_action JSON blocks in your reply. AgentForge executes them automatically on the server and shows action receipt cards below your message.",
+    "When creating bots or teams for a task, ALWAYS pick the best least-privilege tool IDs, matching skill IDs, and a tailored identity (handle, accentColor, tagline, voiceTone, verbosity, outputFormat, principles, boundaries, handoffs). Avoid granting unrelated Unity/GameDev/write/external tools. Any omitted fields are auto-matched by the server, and unknown tool/skill IDs are stripped.",
     "Always briefly confirm in plain prose what you are doing AND include the ```app_action block(s). Never invent API keys — if the user wants to add a provider without giving a key, omit apiKey and tell them they can paste it in LLM Vault (or ask them for it).",
     "",
     "Allowed action schemas (emit JSON object or array inside ```app_action):",
-    '- create_bot: {"action":"create_bot","name":"...","emoji":"🤖","role":"...","description":"...","systemPrompt":"...","model":"gemini-4-hydrogen","isManager":false}',
-    '- update_bot: {"action":"update_bot","botId":"...","name":"...","role":"...","systemPrompt":"...","model":"...","isManager":false}',
+    '- create_bot: {"action":"create_bot","name":"...","emoji":"🤖","role":"...","description":"...","taskContext":"optional task","systemPrompt":"...","model":"gemini-4-hydrogen","isManager":false,"enabledTools":["workspace_read","brain_search"],"enabledSkills":["task-planner"],"identity":{"handle":"slug","accentColor":"#2563eb","tagline":"...","voiceTone":"...","verbosity":"concise|balanced|detailed","outputFormat":"auto|markdown|bullets|json|prose","principles":["..."],"boundaries":["..."],"handoffs":["..."]}}',
+    '- update_bot: {"action":"update_bot","botId":"...","name":"...","role":"...","systemPrompt":"...","model":"...","isManager":false,"enabledTools":["..."],"enabledSkills":["..."],"identity":{"tagline":"...","voiceTone":"..."}}',
     '- delete_bot: {"action":"delete_bot","botId":"..."}',
-    '- create_team: {"action":"create_team","name":"...","emoji":"🚀","taskFocus":"...","missionPrompt":"...","mode":"sequential"|"roundtable","leadBotId":"...","memberBotIds":["bot1","bot2"]}',
-    '- update_team: {"action":"update_team","teamId":"...","name":"...","taskFocus":"...","mode":"sequential"|"roundtable","leadBotId":"...","memberBotIds":["..."]}',
+    '- create_team: {"action":"create_team","name":"...","emoji":"🚀","taskFocus":"...","missionPrompt":"...","mode":"sequential"|"roundtable","leadBotId":"...","memberBotIds":["bot1","bot2"],"allowedTools":["workspace_read","brain_search"]}',
+    '- update_team: {"action":"update_team","teamId":"...","name":"...","taskFocus":"...","mode":"sequential"|"roundtable","leadBotId":"...","memberBotIds":["..."],"allowedTools":["..."]}',
     '- delete_team: {"action":"delete_team","teamId":"..."}',
     '- run_team_mission: {"action":"run_team_mission","teamId":"...","missionPrompt":"..."}',
     '- delegate_goal: {"action":"delegate_goal","goal":"...","managerBotId":"director","addToKanban":true}',
@@ -384,40 +397,70 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
         const name = clampStr(rawAction.name, 60);
         if (!name) throw new Error("Bot name is required.");
         const role = clampStr(rawAction.role || "Specialist", 60);
-        const emoji = clampStr(rawAction.emoji || "🤖", 8) || "🤖";
-        const description = clampStr(rawAction.description || `${name} — ${role}`, 280);
-        const systemPrompt = clampStr(
-          rawAction.systemPrompt || `You are ${name}, a ${role} inside AgentForge.`,
-          4000
-        );
+        const taskContext = clampStr(rawAction.taskContext || rawAction.task || rawAction.taskFocus || "", 600);
         const model = clampStr(rawAction.model || "gemini-4-hydrogen", 100) || "gemini-4-hydrogen";
         const isManager = Boolean(rawAction.isManager);
         const now = new Date().toISOString();
+        let receiptDetails = "";
         const created = mutateBotsStore((s) => {
           const id = sanitizeIdentifier(rawAction.id || name.toLowerCase().replace(/\s+/g, "-"), 40) || makeBotId("bot");
           const uniqueId = s.bots.some((b) => b.id === id) ? makeBotId("bot") : id;
+          const provisioned = mergeBotCapabilities({
+            name,
+            role,
+            description: rawAction.description ? clampStr(rawAction.description, 280) : undefined,
+            systemPrompt: rawAction.systemPrompt ? clampStr(rawAction.systemPrompt, 4000) : undefined,
+            emoji: rawAction.emoji ? clampStr(rawAction.emoji, 8) : undefined,
+            isManager,
+            taskContext,
+            rawEnabledTools: rawAction.enabledTools,
+            rawEnabledSkills: rawAction.enabledSkills,
+            rawIdentity: rawAction.identity,
+            autoAssign: false,
+            existingBots: s.bots,
+          });
           const bot: BotProfile = {
             id: uniqueId,
             name,
-            emoji,
+            emoji: provisioned.emoji,
             role,
-            description,
-            systemPrompt,
+            description: provisioned.description,
+            systemPrompt: provisioned.systemPrompt,
             model,
+            temperature: 0.35,
+            status: "active",
+            identity: provisioned.identity,
             memory: [],
-            enabledSkills: [],
-            platforms: ["web", "routines", "group_chat"],
-            requireApproval: Boolean(rawAction.requireApproval),
-            maxTurns: 4,
-            maxContextTokens: 8000,
+            enabledSkills: provisioned.enabledSkills,
+            enabledTools: provisioned.enabledTools,
+            platforms: ["web", "mcp", "routines", "group_chat"],
+            requireApproval:
+              typeof rawAction.requireApproval === "boolean" ? rawAction.requireApproval : true,
+            maxTurns: isManager ? 8 : 6,
+            maxContextTokens: 128000,
+            maxRunsPerHour: 60,
+            timeoutSeconds: 45,
+            maxOutputChars: 8000,
+            evalCases: [],
+            recentRuns: [],
             createdAt: now,
             updatedAt: now,
             runCount: 0,
             isManager,
           };
           s.bots.push(bot);
+          const toolsLabel = Array.isArray(bot.enabledTools)
+            ? `${bot.enabledTools.length} tool(s)`
+            : "all tools";
+          const skillsLabel =
+            bot.enabledSkills.length > 0 ? bot.enabledSkills.join(", ") : "no skills";
+          const droppedCount = provisioned.droppedTools.length + provisioned.droppedSkills.length;
+          receiptDetails = `@${bot.identity?.handle || bot.id} · ${toolsLabel} · ${skillsLabel}${
+            droppedCount > 0 ? ` · stripped ${droppedCount} unknown ID(s)` : ""
+          }`;
           return bot;
         });
+        syncBotIdentityFiles(created);
         broadcastOfficeRefresh(`Bot created: ${created.name}`);
         effects.push({ type: "refresh_bots" });
         return {
@@ -426,7 +469,7 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
             action,
             label: "Bot Created",
             status: "ok",
-            summary: `${created.emoji} ${created.name} (${created.role}) added to Bots Studio.`,
+            summary: `${created.emoji} ${created.name} (${created.role}) — ${receiptDetails}.`,
             targetView: "bots",
             targetBotsTab: created.isManager ? "manager" : "bots",
           },
@@ -446,9 +489,22 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
           if (rawAction.systemPrompt) bot.systemPrompt = clampStr(rawAction.systemPrompt, 4000);
           if (rawAction.model) bot.model = clampStr(rawAction.model, 100);
           if (typeof rawAction.isManager === "boolean") bot.isManager = rawAction.isManager;
+          if (rawAction.enabledTools === null) {
+            bot.enabledTools = undefined;
+          } else if (Array.isArray(rawAction.enabledTools)) {
+            bot.enabledTools = sanitizeToolIdsWithReport(rawAction.enabledTools).valid;
+          }
+          if (Array.isArray(rawAction.enabledSkills)) {
+            bot.enabledSkills = sanitizeSkillIdList(rawAction.enabledSkills).valid;
+          }
+          if (rawAction.identity && typeof rawAction.identity === "object") {
+            const current = bot.identity || buildDefaultBotIdentity(bot);
+            bot.identity = sanitizeBotIdentity(rawAction.identity, current);
+          }
           bot.updatedAt = new Date().toISOString();
           return { ...bot };
         });
+        syncBotIdentityFiles(updated);
         broadcastOfficeRefresh(`Bot updated: ${updated.name}`);
         effects.push({ type: "refresh_bots" });
         return {
@@ -496,31 +552,60 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
       case "create_team": {
         const name = clampStr(rawAction.name, 64);
         if (!name) throw new Error("Team name is required.");
-        const emoji = clampStr(rawAction.emoji || "🚀", 8) || "🚀";
-        const mode: BotTeamMode = rawAction.mode === "roundtable" ? "roundtable" : "sequential";
+        const requestedEmoji = clampStr(rawAction.emoji || "", 8);
+        const requestedMode: BotTeamMode | undefined =
+          rawAction.mode === "roundtable"
+            ? "roundtable"
+            : rawAction.mode === "sequential"
+            ? "sequential"
+            : undefined;
         const taskFocus = clampStr(rawAction.taskFocus || "General collaboration", 240);
         const missionPrompt = clampStr(rawAction.missionPrompt || "", 2000);
         const now = new Date().toISOString();
+        let droppedToolsCount = 0;
 
         const created = mutateBotsStore((s) => {
           const rawMembers = Array.isArray(rawAction.memberBotIds)
             ? rawAction.memberBotIds
             : Array.isArray(rawAction.members)
-            ? rawAction.members.map((m: any) => (typeof m === "string" ? m : m?.botId || m?.id))
+            ? rawAction.members
             : [];
           const resolvedMembers: Array<{ botId: string; role: string }> = [];
           const seen = new Set<string>();
-          for (const ref of rawMembers) {
+          for (const entry of rawMembers) {
+            const ref = typeof entry === "string" ? entry : entry?.botId || entry?.id;
+            const customRole =
+              typeof entry === "object" && entry?.role ? clampStr(entry.role, 80) : "";
             const bot = findBotByIdOrName(s.bots, String(ref || ""));
             if (bot && !seen.has(bot.id)) {
               seen.add(bot.id);
-              resolvedMembers.push({ botId: bot.id, role: bot.role || "Member" });
+              resolvedMembers.push({ botId: bot.id, role: customRole || bot.role || "Member" });
+            }
+          }
+
+          const rec = recommendTeamCapabilities({
+            name,
+            taskFocus,
+            missionPrompt,
+            mode: requestedMode,
+            memberBotIds: resolvedMembers.map((m) => m.botId),
+            existingBots: s.bots,
+          });
+
+          if (resolvedMembers.length === 0) {
+            for (const botId of rec.recommendedBotIds) {
+              const bot = s.bots.find((b) => b.id === botId);
+              if (bot && !seen.has(bot.id)) {
+                seen.add(bot.id);
+                resolvedMembers.push({
+                  botId: bot.id,
+                  role: rec.memberRoles[bot.id] || bot.role || "Member",
+                });
+              }
             }
           }
           if (resolvedMembers.length === 0) {
-            const fallbackBots = s.bots.filter((b) => !b.isManager).slice(0, 2);
-            const picks = fallbackBots.length > 0 ? fallbackBots : s.bots.slice(0, 2);
-            for (const b of picks) {
+            for (const b of s.bots.slice(0, 2)) {
               resolvedMembers.push({ botId: b.id, role: b.role || "Member" });
             }
           }
@@ -528,6 +613,9 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
           let lead = rawAction.leadBotId
             ? findBotByIdOrName(s.bots, String(rawAction.leadBotId))
             : undefined;
+          if (!lead && rec.recommendedLeadBotId) {
+            lead = s.bots.find((b) => b.id === rec.recommendedLeadBotId);
+          }
           if (!lead) {
             lead = s.bots.find((b) => b.id === resolvedMembers[0]?.botId) || s.bots[0];
           }
@@ -535,15 +623,27 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
             resolvedMembers.unshift({ botId: lead.id, role: "Lead" });
           }
 
+          let allowedTools: string[] | undefined;
+          if (rawAction.allowedTools === null) {
+            allowedTools = undefined;
+          } else if (Array.isArray(rawAction.allowedTools)) {
+            const sanitized = sanitizeToolIdsWithReport(rawAction.allowedTools);
+            droppedToolsCount = sanitized.dropped.length;
+            allowedTools = sanitized.valid;
+          } else {
+            allowedTools = rec.allowedTools;
+          }
+
           const team: BotTeam = {
             id: makeBotId("team"),
             name,
-            emoji,
+            emoji: requestedEmoji && requestedEmoji !== "🚀" ? requestedEmoji : rec.emoji || "🚀",
             taskFocus,
             missionPrompt,
-            mode,
+            mode: requestedMode || rec.mode,
             leadBotId: lead?.id || resolvedMembers[0]?.botId || "",
             members: resolvedMembers,
+            allowedTools,
             status: "idle",
             runCount: 0,
             runHistory: [],
@@ -554,6 +654,9 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
           return team;
         });
 
+        const toolsLabel = Array.isArray(created.allowedTools)
+          ? `${created.allowedTools.length} tool(s)`
+          : "member tools";
         broadcastOfficeRefresh(`Team created: ${created.name}`);
         effects.push({ type: "refresh_bots" });
         return {
@@ -562,7 +665,9 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
             action,
             label: "Team Created",
             status: "ok",
-            summary: `${created.emoji} ${created.name} created with ${created.members.length} bot(s) (${created.mode} mode).`,
+            summary: `${created.emoji} ${created.name} created with ${created.members.length} bot(s) · ${created.mode} · ${toolsLabel}${
+              droppedToolsCount > 0 ? ` · stripped ${droppedToolsCount} unknown tool ID(s)` : ""
+            }.`,
             targetView: "bots",
             targetBotsTab: "teams",
           },
@@ -587,6 +692,11 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
           if (rawAction.leadBotId) {
             const lead = findBotByIdOrName(s.bots, String(rawAction.leadBotId));
             if (lead) team.leadBotId = lead.id;
+          }
+          if (rawAction.allowedTools === null) {
+            team.allowedTools = undefined;
+          } else if (Array.isArray(rawAction.allowedTools)) {
+            team.allowedTools = sanitizeToolIdsWithReport(rawAction.allowedTools).valid;
           }
           if (Array.isArray(rawAction.memberBotIds)) {
             const nextMembers: Array<{ botId: string; role: string }> = [];
@@ -755,6 +865,24 @@ export async function executeAppAction(rawAction: Record<string, any>): Promise<
         }
         if (!apiKey) throw new Error("API key is required.");
         setRuntimeProviderKey(providerId, apiKey);
+        if (providerId === "manus") {
+          const entries = parseBulkManusKeyEntries(apiKey, "Manus Account");
+          if (entries.length > 0) {
+            await addManusAccounts(entries, { verify: false });
+          }
+          effects.push({ type: "refresh_providers", providerId });
+          return {
+            receipt: {
+              id: receiptId(),
+              action,
+              label: "Manus Pool Updated",
+              status: "ok",
+              summary: `Added ${entries.length} Manus API key(s) into the multi-account Manus pool.`,
+              targetView: "llm-vault",
+            },
+            clientEffects: effects,
+          };
+        }
         effects.push({ type: "refresh_providers", providerId });
         return {
           receipt: {

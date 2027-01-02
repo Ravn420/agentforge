@@ -2,13 +2,18 @@ import React, { useEffect, useState } from "react";
 import { botsApi } from "../../utils/botsApi";
 import type { ModelCatalogItem } from "../../data/catalog";
 import type {
+  BotCapabilityRecommendation,
   BotGroupChat,
   BotPlatform,
   BotProfile,
   BotRunResult,
   BotSkillManifest,
+  BotToolMeta,
   BotWorkspaceFileMeta,
 } from "../../shared/botTypes";
+import { ToolAssignmentPicker } from "./ToolAssignmentPicker";
+import { BotIdentityEditor, BotRuntimeAndCardPanel } from "./BotIdentityPanel";
+import { LiveTaskTimeline, SafeLinkPreviews, useTaskLiveStream } from "./LiveTaskTimeline";
 
 const PLATFORM_LABELS: Record<BotPlatform, string> = {
   web: "Web",
@@ -20,11 +25,12 @@ const PLATFORM_LABELS: Record<BotPlatform, string> = {
 
 const ALL_PLATFORMS: BotPlatform[] = ["web", "mcp", "cli", "routines", "group_chat"];
 
-type BotDetailTab = "chat" | "settings" | "files";
+type BotDetailTab = "chat" | "identity" | "settings" | "runtime" | "files";
 
 interface BotsTabProps {
   bots: BotProfile[];
   skills: BotSkillManifest[];
+  tools: BotToolMeta[];
   models: ModelCatalogItem[];
   onRefresh: () => Promise<void>;
   notify: (msg: string) => void;
@@ -33,6 +39,7 @@ interface BotsTabProps {
 export const BotsRosterTab: React.FC<BotsTabProps> = ({
   bots,
   skills,
+  tools,
   models,
   onRefresh,
   notify,
@@ -43,8 +50,11 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
   const [search, setSearch] = useState("");
   const [newName, setNewName] = useState("");
   const [newRole, setNewRole] = useState("");
+  const [newTaskFocus, setNewTaskFocus] = useState("");
   const [newEmoji, setNewEmoji] = useState("🤖");
   const [newModel, setNewModel] = useState(models[0]?.id || "gemini-4-hydrogen");
+  const [previewRec, setPreviewRec] = useState<BotCapabilityRecommendation | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
 
   const activeBot = bots.find((b) => b.id === selectedId) || bots[0] || null;
 
@@ -59,6 +69,12 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
   const [wsFileContent, setWsFileContent] = useState("");
   const [wsBusy, setWsBusy] = useState(false);
   const [showFileEditor, setShowFileEditor] = useState(false);
+
+  const botLive = useTaskLiveStream(
+    activeBot ? `bot:${activeBot.id}` : null,
+    lastRun?.liveEvents,
+    askBusy ? "Working…" : ""
+  );
 
   useEffect(() => {
     if (!activeBot && bots.length > 0) setSelectedId(bots[0].id);
@@ -81,6 +97,29 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
       )
     : bots;
 
+  const handlePreviewSetup = async () => {
+    if (!newName.trim() && !newRole.trim() && !newTaskFocus.trim()) {
+      notify("Enter a name, role, or task focus first");
+      return;
+    }
+    setPreviewBusy(true);
+    try {
+      const res = await botsApi.recommendBotCapabilities({
+        name: newName.trim() || "Specialist",
+        role: newRole.trim() || "Specialist",
+        taskContext: newTaskFocus.trim(),
+      });
+      setPreviewRec(res.recommendation);
+      if (newEmoji.trim() === "🤖" && res.recommendation.emoji) {
+        setNewEmoji(res.recommendation.emoji);
+      }
+    } catch (err: any) {
+      notify(err?.message || "Could not preview setup");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newRole.trim()) {
@@ -93,6 +132,7 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
         role: newRole.trim(),
         emoji: newEmoji.trim() || "🤖",
         model: newModel,
+        taskContext: newTaskFocus.trim() || undefined,
         requireApproval: true,
       });
       await onRefresh();
@@ -100,14 +140,22 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
       setCreating(false);
       setNewName("");
       setNewRole("");
+      setNewTaskFocus("");
+      setNewEmoji("🤖");
+      setPreviewRec(null);
       setDetailTab("chat");
-      notify(`Created ${created.name}`);
+      notify(
+        `Created ${created.name} · ${created.enabledTools?.length ?? "all"} tools · ${created.enabledSkills.length} skill(s)`
+      );
     } catch (err: any) {
       notify(err?.message || "Failed to create bot");
     }
   };
 
-  const handlePatchBot = async (patch: Partial<BotProfile>, msg?: string) => {
+  const handlePatchBot = async (
+    patch: Partial<Omit<BotProfile, "enabledTools">> & { enabledTools?: string[] | null },
+    msg?: string
+  ) => {
     if (!activeBot) return;
     try {
       await botsApi.updateBot(activeBot.id, patch);
@@ -216,9 +264,21 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
             </div>
             <input
               value={newRole}
-              onChange={(e) => setNewRole(e.target.value)}
-              placeholder="Role (e.g. QA Reviewer)"
+              onChange={(e) => {
+                setNewRole(e.target.value);
+                setPreviewRec(null);
+              }}
+              placeholder="Role (e.g. Security Auditor)"
               className="w-full px-3 py-2 rounded-lg border border-slate-200 text-[13px] focus:outline-none focus:border-slate-400"
+            />
+            <input
+              value={newTaskFocus}
+              onChange={(e) => {
+                setNewTaskFocus(e.target.value);
+                setPreviewRec(null);
+              }}
+              placeholder="Task focus (optional — improves matching)"
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 text-[12.5px] focus:outline-none focus:border-slate-400"
             />
             <select
               value={newModel}
@@ -231,12 +291,45 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
                 </option>
               ))}
             </select>
-            <button
-              type="submit"
-              className="w-full py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-medium cursor-pointer"
-            >
-              Create bot
-            </button>
+            {previewRec && (
+              <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 space-y-1 text-[11.5px] text-slate-600">
+                <div className="flex items-center gap-1.5 text-slate-900 font-medium">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: previewRec.identity.accentColor }}
+                  />
+                  <span className="truncate">@{previewRec.identity.handle}</span>
+                  <span className="text-slate-400">·</span>
+                  <span className="truncate text-slate-600 font-normal">{previewRec.domainLabel}</span>
+                </div>
+                <p className="text-slate-600 leading-snug">{previewRec.identity.tagline}</p>
+                <p className="text-slate-500">
+                  {previewRec.enabledTools.length} tools ·{" "}
+                  {previewRec.enabledSkills.length > 0
+                    ? previewRec.enabledSkills.join(", ")
+                    : "no skills"}
+                </p>
+              </div>
+            )}
+            <p className="text-[11px] text-slate-500">
+              Best tools, skills, and identity are auto-assigned for this role.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePreviewSetup}
+                disabled={previewBusy}
+                className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {previewBusy ? "Matching…" : "Preview setup"}
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-medium whitespace-nowrap cursor-pointer"
+              >
+                Create bot
+              </button>
+            </div>
           </form>
         )}
 
@@ -262,7 +355,18 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <span className="text-lg shrink-0">{b.emoji}</span>
+                  <div className="relative shrink-0">
+                    <span className="text-lg">{b.emoji}</span>
+                    <span
+                      className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white"
+                      style={{
+                        backgroundColor:
+                          b.status === "paused"
+                            ? "#94a3b8"
+                            : b.identity?.accentColor || "#475569",
+                      }}
+                    />
+                  </div>
                   <div className="min-w-0">
                     <div className="text-[13px] font-semibold truncate">
                       {b.name}
@@ -275,13 +379,22 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
                           Manager
                         </span>
                       )}
+                      {b.status === "paused" && (
+                        <span
+                          className={`ml-1.5 text-[10.5px] font-medium ${
+                            active ? "text-amber-300" : "text-amber-700"
+                          }`}
+                        >
+                          Paused
+                        </span>
+                      )}
                     </div>
                     <div
                       className={`text-[11.5px] truncate ${
                         active ? "text-slate-300" : "text-slate-500"
                       }`}
                     >
-                      {b.role}
+                      @{b.identity?.handle || b.id} · {b.role}
                     </div>
                   </div>
                 </div>
@@ -309,41 +422,84 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
           {/* Clean Header */}
           <div className="px-5 pt-5 pb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center text-2xl shrink-0">
+              <div
+                className="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center text-2xl shrink-0 border"
+                style={{
+                  borderColor:
+                    activeBot.status === "paused"
+                      ? "#cbd5e1"
+                      : activeBot.identity?.accentColor || "#e2e8f0",
+                }}
+              >
                 {activeBot.emoji}
               </div>
               <div className="min-w-0">
-                <h3 className="text-[16px] font-semibold text-slate-900 truncate">
-                  {activeBot.name}
-                </h3>
-                <p className="text-[12px] text-slate-500 truncate">
-                  {activeBot.role} · {activeBot.memory.length} notes ·{" "}
-                  {activeBot.enabledSkills.length} skills
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3 className="text-[16px] font-semibold text-slate-900 truncate">
+                    {activeBot.name}
+                  </h3>
+                  <span className="text-[12px] font-mono text-slate-400 shrink-0">
+                    @{activeBot.identity?.handle || activeBot.id}
+                  </span>
+                  {activeBot.status === "paused" && (
+                    <span className="text-[11.5px] font-medium text-amber-700 shrink-0">
+                      Paused
+                    </span>
+                  )}
+                </div>
+                <p className="text-[12px] text-slate-500 truncate tabular-nums">
+                  {activeBot.role} · v{activeBot.identity?.version || "1.0.0"} ·{" "}
+                  {activeBot.memory.length} notes · {activeBot.enabledSkills.length} skills ·{" "}
+                  {Array.isArray(activeBot.enabledTools)
+                    ? `${activeBot.enabledTools.length} tools`
+                    : `${tools.length} tools (all)`}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
-              {(
-                [
-                  { id: "chat", label: "Chat" },
-                  { id: "settings", label: "Settings" },
-                  { id: "files", label: "Files & memory" },
-                ] as Array<{ id: BotDetailTab; label: string }>
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setDetailTab(item.id)}
-                  className={`px-3 py-1.5 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    detailTab === item.id
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  handlePatchBot(
+                    { status: activeBot.status === "paused" ? "active" : "paused" },
+                    activeBot.status === "paused"
+                      ? `Resumed ${activeBot.name}`
+                      : `Paused ${activeBot.name}`
+                  )
+                }
+                className={`px-2.5 py-1.5 rounded-lg border text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeBot.status === "paused"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {activeBot.status === "paused" ? "Resume" : "Pause"}
+              </button>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0 overflow-x-auto">
+                {(
+                  [
+                    { id: "chat", label: "Chat" },
+                    { id: "identity", label: "Identity" },
+                    { id: "settings", label: "Settings" },
+                    { id: "runtime", label: "Runtime" },
+                    { id: "files", label: "Files" },
+                  ] as Array<{ id: BotDetailTab; label: string }>
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setDetailTab(item.id)}
+                    className={`px-2.5 py-1.5 rounded-md text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      detailTab === item.id
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -387,6 +543,17 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
                 </div>
               </form>
 
+              {(askBusy || botLive.events.length > 0 || (botLive.activeStatus && botLive.activeStatus !== "Working…")) && (
+                <div className="pt-4 border-t border-slate-100">
+                  <LiveTaskTimeline
+                    events={botLive.events}
+                    activeStatus={askBusy ? botLive.activeStatus : botLive.activeStatus === "Working…" ? "" : botLive.activeStatus}
+                    isRunning={askBusy}
+                    title="Live Activity"
+                  />
+                </div>
+              )}
+
               {lastRun ? (
                 <div className="pt-4 border-t border-slate-100 space-y-2">
                   <div className="flex items-center justify-between text-[11.5px] text-slate-500">
@@ -398,6 +565,7 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
                   <div className="text-[13.5px] text-slate-800 whitespace-pre-wrap leading-relaxed">
                     {lastRun.reply}
                   </div>
+                  <SafeLinkPreviews text={lastRun.reply} />
                 </div>
               ) : (
                 <div className="pt-4 border-t border-slate-100 text-[12.5px] text-slate-500">
@@ -405,6 +573,26 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {/* Sub-view 1.5: Identity & Soul */}
+          {detailTab === "identity" && (
+            <BotIdentityEditor
+              bot={activeBot}
+              onPatchBot={handlePatchBot}
+              notify={notify}
+            />
+          )}
+
+          {/* Sub-view 1.8: Runtime, Evals & Agent Card */}
+          {detailTab === "runtime" && (
+            <BotRuntimeAndCardPanel
+              bot={activeBot}
+              models={models}
+              onPatchBot={handlePatchBot}
+              onRefresh={onRefresh}
+              notify={notify}
+            />
           )}
 
           {/* Sub-view 2: Settings */}
@@ -542,6 +730,40 @@ export const BotsRosterTab: React.FC<BotsTabProps> = ({
                     );
                   })}
                 </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                <div>
+                  <div className="text-[13px] font-semibold text-slate-900">Tools</div>
+                  <div className="text-[12px] text-slate-500">
+                    Choose which tools {activeBot.name} can call. Unchecked tools are blocked by the server.
+                  </div>
+                </div>
+                <ToolAssignmentPicker
+                  tools={tools}
+                  selectedToolIds={
+                    Array.isArray(activeBot.enabledTools)
+                      ? activeBot.enabledTools
+                      : tools.map((t) => t.id)
+                  }
+                  helperText={
+                    Array.isArray(activeBot.enabledTools)
+                      ? undefined
+                      : "All tools enabled by default"
+                  }
+                  onChange={(nextIds) =>
+                    handlePatchBot({ enabledTools: nextIds }, "Updated assigned tools")
+                  }
+                  onResetToAll={
+                    Array.isArray(activeBot.enabledTools)
+                      ? () =>
+                          handlePatchBot(
+                            { enabledTools: null } as any,
+                            "Reset to all platform tools"
+                          )
+                      : undefined
+                  }
+                />
               </div>
 
               {bots.length > 1 && (

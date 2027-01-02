@@ -8,6 +8,7 @@ import type {
 
 export type CameraPresetId =
   | "overview"
+  | "manager"
   | "desks"
   | "kanban"
   | "brain"
@@ -15,10 +16,16 @@ export type CameraPresetId =
   | "approvals"
   | "mcp"
   | "gym"
-  | "janitor";
+  | "janitor"
+  | "research"
+  | "brainstorm"
+  | "development";
 
 export type BotActivityState =
   | "working"
+  | "deep_research"
+  | "brainstorming"
+  | "development"
   | "approval"
   | "standup"
   | "queued"
@@ -115,10 +122,13 @@ export interface DeskSlot {
 
 export const OFFICE_DIMS = {
   width: 24,
-  depth: 17,
+  minX: -12,
+  maxX: 12,
+  centerX: 0,
+  depth: 27,
   wallHeight: 4.9,
   halfW: 12,
-  halfD: 8.5,
+  halfD: 13.5,
   floorThickness: 0.24,
 };
 
@@ -162,20 +172,75 @@ export const ZONE_POSITIONS = {
     { x: -7.8, z: -5.9 },
     { x: -8.7, z: -3.7 },
   ],
+  // North Wing — 3 dedicated rooms extending off the back wall
+  research: { x: -8.0, y: 0, z: -13.5 },
+  researchSpots: [
+    { x: -9.5, z: -13.5 },
+    { x: -6.5, z: -13.5 },
+    { x: -8.0, z: -15.5 },
+    { x: -7.0, z: -11.5 },
+    { x: -9.0, z: -11.5 },
+  ],
+  brainstorm: { x: 0.0, y: 0, z: -13.5 },
+  brainstormSpots: [
+    { x: 0.0, z: -13.5 },
+    { x: -1.5, z: -12.5 },
+    { x: 1.5, z: -12.5 },
+    { x: -1.5, z: -14.5 },
+    { x: 1.5, z: -14.5 },
+  ],
+  development: { x: 8.0, y: 0, z: -13.5 },
+  developmentSpots: [
+    { x: 6.5, z: -13.5 },
+    { x: 9.5, z: -13.5 },
+    { x: 8.0, z: -15.5 },
+    { x: 7.0, z: -11.5 },
+    { x: 9.0, z: -11.5 },
+  ],
 };
 
 export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: "overview",
     label: "Overview",
-    position: { x: 13.5, y: 12.6, z: 16.8 },
-    target: { x: 0.2, y: 0.9, z: -0.6 },
+    position: { x: 0.0, y: 16.4, z: 24.5 },
+    target: { x: 0.0, y: 1.0, z: -5.0 },
+  },
+  {
+    id: "manager",
+    label: "Manager Desk",
+    position: { x: 0.0, y: 3.6, z: -0.6 },
+    target: { x: 0.0, y: 1.0, z: -4.2 },
   },
   {
     id: "desks",
     label: "Desks",
     position: { x: -8.2, y: 5.6, z: 4.4 },
     target: { x: -2.2, y: 1.0, z: -1.4 },
+  },
+  {
+    id: "approvals",
+    label: "Approvals",
+    position: { x: -3.0, y: 3.6, z: 7.2 },
+    target: { x: -7.0, y: 1.35, z: 3.1 },
+  },
+  {
+    id: "research",
+    label: "Research Room",
+    position: { x: -8.0, y: 5.2, z: -7.5 },
+    target: { x: -8.0, y: 1.35, z: -13.5 },
+  },
+  {
+    id: "brainstorm",
+    label: "Brainstorming Lounge",
+    position: { x: 0.0, y: 5.2, z: -7.5 },
+    target: { x: 0.0, y: 1.35, z: -13.5 },
+  },
+  {
+    id: "development",
+    label: "Development Office",
+    position: { x: 8.0, y: 5.2, z: -7.5 },
+    target: { x: 8.0, y: 1.35, z: -13.5 },
   },
   {
     id: "kanban",
@@ -194,12 +259,6 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     label: "Standup",
     position: { x: 10.6, y: 4.7, z: 7.8 },
     target: { x: 4.8, y: 1.05, z: 2.0 },
-  },
-  {
-    id: "approvals",
-    label: "Approvals",
-    position: { x: -3.0, y: 3.8, z: 8.4 },
-    target: { x: -7.4, y: 1.15, z: 3.1 },
   },
   {
     id: "mcp",
@@ -262,6 +321,9 @@ export const ACTIVITY_META: Record<
   { label: string; colorHex: string; visorHex: number }
 > = {
   working: { label: "Running", colorHex: "#0f766e", visorHex: 0x14b8a6 },
+  deep_research: { label: "Researching", colorHex: "#0f766e", visorHex: 0x0d9488 },
+  brainstorming: { label: "Brainstorming", colorHex: "#4f46e5", visorHex: 0x6366f1 },
+  development: { label: "Developing", colorHex: "#2563eb", visorHex: 0x3b82f6 },
   approval: { label: "Approval", colorHex: "#b45309", visorHex: 0xf59e0b },
   standup: { label: "Standup", colorHex: "#4338ca", visorHex: 0x6366f1 },
   queued: { label: "Queued", colorHex: "#0369a1", visorHex: 0x38bdf8 },
@@ -300,18 +362,18 @@ export function getBotAccentColor(bot: BotProfile, index: number): number {
 }
 
 export const DEFAULT_POD_COORDS: OfficePodLayout[] = [
-  { index: 0, x: -3.2, z: -2.2, rotY: Math.PI },
-  { index: 1, x: -0.4, z: -2.2, rotY: Math.PI },
-  { index: 2, x: 2.4, z: -2.2, rotY: Math.PI },
-  { index: 3, x: -3.2, z: -0.35, rotY: 0 },
-  { index: 4, x: -0.4, z: -0.35, rotY: 0 },
-  { index: 5, x: 2.4, z: -0.35, rotY: 0 },
-  { index: 6, x: -6.4, z: -1.3, rotY: Math.PI / 2 },
-  { index: 7, x: -6.4, z: 0.7, rotY: Math.PI / 2 },
-  { index: 8, x: 5.8, z: -2.2, rotY: Math.PI },
-  { index: 9, x: 5.8, z: -0.35, rotY: 0 },
-  { index: 10, x: -3.2, z: 3.1, rotY: Math.PI },
-  { index: 11, x: -0.4, z: 3.1, rotY: Math.PI },
+  { index: 0, x: 0.0, z: -4.2, rotY: 0 },
+  { index: 1, x: -4.8, z: -2.2, rotY: Math.PI },
+  { index: 2, x: -2.0, z: -2.2, rotY: Math.PI },
+  { index: 3, x: 2.0, z: -2.2, rotY: Math.PI },
+  { index: 4, x: 4.8, z: -2.2, rotY: Math.PI },
+  { index: 5, x: -4.8, z: -0.35, rotY: 0 },
+  { index: 6, x: -2.0, z: -0.35, rotY: 0 },
+  { index: 7, x: 2.0, z: -0.35, rotY: 0 },
+  { index: 8, x: 4.8, z: -0.35, rotY: 0 },
+  { index: 9, x: -5.8, z: -1.3, rotY: Math.PI / 2 },
+  { index: 10, x: 5.8, z: -1.3, rotY: -Math.PI / 2 },
+  { index: 11, x: 0.0, z: 2.5, rotY: Math.PI },
 ];
 
 export function getDeskSlots(count: number, customPods?: OfficePodLayout[]): DeskSlot[] {
@@ -390,6 +452,28 @@ export function resolveBotActivity(
     (k) => k.column === "running" && k.assignedBotId === bot.id
   );
   if (runningTask) {
+    const text = `${runningTask.title} ${runningTask.goal || ""} ${bot.role}`.toLowerCase();
+    if (/(deep[\s-]?research|research|scout|analyst|citation|investigat)/.test(text)) {
+      return {
+        state: "deep_research",
+        reason: "Running deep research task",
+        taskTitle: runningTask.title,
+      };
+    }
+    if (/(brainstorm|ideat|design|pixel|\bux\b|\bui\b|concept|storyboard|wireframe)/.test(text)) {
+      return {
+        state: "brainstorming",
+        reason: "Brainstorming in studio",
+        taskTitle: runningTask.title,
+      };
+    }
+    if (/(develop|\bdev\b|code|build|\bapi\b|backend|frontend|engineer|bolt|\bfix\b|\bbug\b|test|deploy|unity|refactor|compile)/.test(text)) {
+      return {
+        state: "development",
+        reason: "Building in dev workshop",
+        taskTitle: runningTask.title,
+      };
+    }
     return {
       state: "working",
       reason: "Running Kanban task",
@@ -448,10 +532,10 @@ export function resolveBotActivity(
 // Lightweight 2D Grid A* Pathfinding (0.5m cells)
 // ---------------------------------------------------------------------------
 export const GRID_STEP = 0.5;
-const GRID_MIN_X = -11.0;
-const GRID_MAX_X = 11.0;
-const GRID_MIN_Z = -7.5;
-const GRID_MAX_Z = 7.5;
+const GRID_MIN_X = -12.0;
+const GRID_MAX_X = 12.0;
+const GRID_MIN_Z = -19.0;
+const GRID_MAX_Z = 8.5;
 const GRID_W = Math.round((GRID_MAX_X - GRID_MIN_X) / GRID_STEP) + 1;
 const GRID_H = Math.round((GRID_MAX_Z - GRID_MIN_Z) / GRID_STEP) + 1;
 
@@ -503,6 +587,31 @@ export function buildWalkabilityGrid(slots: DeskSlot[]): WalkabilityGrid {
   markRect(blocked, ZONE_POSITIONS.mcp.x - 1.1, ZONE_POSITIONS.mcp.x + 1.6, ZONE_POSITIONS.mcp.z - 1.6, ZONE_POSITIONS.mcp.z + 1.6);
   markRect(blocked, ZONE_POSITIONS.coffee.x - 1.0, ZONE_POSITIONS.coffee.x + 0.9, ZONE_POSITIONS.coffee.z - 1.6, ZONE_POSITIONS.coffee.z + 1.6);
   markRect(blocked, ZONE_POSITIONS.janitor.x - 0.9, ZONE_POSITIONS.janitor.x + 0.8, ZONE_POSITIONS.janitor.z - 1.1, ZONE_POSITIONS.janitor.z + 1.1);
+
+  // North Wing back wall partition (z = -8.5) with 3 wide open 2.2m doorways:
+  //   Deep Research door: x -9.5 .. -6.5
+  //   Brainstorming door: x -1.5 .. +1.5
+  //   Development door:   x +6.5 .. +9.5
+  markRect(blocked, -12.0, -9.5, -8.75, -8.25);
+  markRect(blocked, -6.5, -1.5, -8.75, -8.25);
+  markRect(blocked, 1.5, 6.5, -8.75, -8.25);
+  markRect(blocked, 9.5, 12.0, -8.75, -8.25);
+
+  // North Wing side room dividers (x = -4.0 and x = +4.0)
+  markRect(blocked, -4.2, -3.8, -18.5, -8.5);
+  markRect(blocked, 3.8, 4.2, -18.5, -8.5);
+
+  // Deep Research Lab furniture footprints (5 seats & PCs)
+  markRect(blocked, -10.5, -5.5, -16.5, -14.5);
+  markRect(blocked, -11.0, -5.0, -18.5, -18.0);
+
+  // Brainstorming Studio furniture footprints (5 seats)
+  markRect(blocked, -2.5, 2.5, -15.0, -12.0);
+  markRect(blocked, -3.5, 3.5, -18.5, -18.0);
+
+  // Development Workshop furniture footprints (5 PC workstations)
+  markRect(blocked, 5.5, 10.5, -16.5, -14.5);
+  markRect(blocked, 5.0, 11.0, -18.5, -18.0);
 
   return { blocked, w: GRID_W, h: GRID_H };
 }
@@ -646,4 +755,19 @@ export function findOfficePath(grid: WalkabilityGrid, from: Vec2, to: Vec2): Vec
     i = furthest + 1;
   }
   return smoothed;
+}
+
+export function getOrderedBots(bots: BotProfile[]): BotProfile[] {
+  const mgrIdx = bots.findIndex(
+    (b) =>
+      b.isManager ||
+      b.id === "director" ||
+      b.role.toLowerCase().includes("manager") ||
+      b.role.toLowerCase().includes("director") ||
+      b.description.toLowerCase().includes("delegat")
+  );
+  if (mgrIdx <= 0) return bots;
+  const copy = [...bots];
+  const [mgr] = copy.splice(mgrIdx, 1);
+  return [mgr, ...copy];
 }

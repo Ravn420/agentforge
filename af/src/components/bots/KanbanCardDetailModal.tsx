@@ -6,6 +6,7 @@ import type {
   KanbanColumn,
   KanbanTaskDetail,
 } from "../../shared/botTypes";
+import { LiveTaskTimeline, SafeLinkPreviews, useTaskLiveStream } from "./LiveTaskTimeline";
 
 interface KanbanCardDetailModalProps {
   taskId: string | null;
@@ -135,6 +136,12 @@ export const KanbanCardDetailModal: React.FC<KanbanCardDetailModalProps> = ({
   }, [taskId, onClose]);
 
   const isRunning = item?.column === "running" || dispatchingThis;
+
+  const liveStream = useTaskLiveStream(
+    taskId ? `kanban:${taskId}` : null,
+    detail?.liveEvents,
+    detail?.liveStatus
+  );
 
   // Poll automatically while this task is actively running
   useEffect(() => {
@@ -434,6 +441,18 @@ export const KanbanCardDetailModal: React.FC<KanbanCardDetailModalProps> = ({
             </div>
           </section>
 
+          {/* Live Thinking, Tool Calls & Memory Updates */}
+          {(isRunning || liveStream.events.length > 0 || Boolean(liveStream.activeStatus)) && (
+            <section className="pt-4 border-t border-slate-100">
+              <LiveTaskTimeline
+                events={liveStream.events}
+                activeStatus={liveStream.activeStatus}
+                isRunning={isRunning}
+                title="Live Activity"
+              />
+            </section>
+          )}
+
           {/* Goal / Prompt */}
           <section className="pt-4 border-t border-slate-100 space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-[12px]">
@@ -461,11 +480,12 @@ export const KanbanCardDetailModal: React.FC<KanbanCardDetailModalProps> = ({
 
           {/* Latest Output */}
           {item.lastOutput && (
-            <section className="pt-4 border-t border-slate-100 space-y-1.5">
+            <section className="pt-4 border-t border-slate-100 space-y-2">
               <h3 className="text-[12px] font-semibold text-slate-800">Latest Output</h3>
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[12.5px] text-slate-800 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
                 {item.lastOutput}
               </div>
+              <SafeLinkPreviews text={item.lastOutput} />
             </section>
           )}
 

@@ -641,3 +641,391 @@ export function createNightSkyTexture(anisotropy: number): THREE.CanvasTexture {
   return configureTexture(canvas, anisotropy, true);
 }
 
+export function createResearchBoardTexture(
+  brainCount: number,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 640;
+  const h = 384;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = "#0f766e";
+  ctx.fillRect(0, 0, w, 56);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "600 24px system-ui, -apple-system, sans-serif";
+  ctx.fillText("Research Room", 22, 36);
+  ctx.font = "500 15px ui-monospace, monospace";
+  ctx.textAlign = "right";
+  ctx.fillText(`${brainCount} notes · Verified`, w - 22, 35);
+  ctx.textAlign = "left";
+
+  // Citation graph area
+  ctx.fillStyle = "#f1f5f9";
+  ctx.fillRect(22, 76, 366, 200);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(22, 76, 366, 200);
+
+  const nodes = [
+    [90, 140], [185, 112], [285, 142], [140, 224], [245, 220], [340, 205],
+  ];
+  ctx.strokeStyle = "#0f766e";
+  ctx.lineWidth = 2;
+  [[0,1],[1,2],[0,3],[1,4],[2,5],[3,4],[4,5]].forEach(([a,b]) => {
+    ctx.beginPath();
+    ctx.moveTo(nodes[a][0], nodes[a][1]);
+    ctx.lineTo(nodes[b][0], nodes[b][1]);
+    ctx.stroke();
+  });
+  nodes.forEach(([nx, ny], idx) => {
+    ctx.fillStyle = idx === 1 || idx === 4 ? "#0f766e" : "#0284c7";
+    ctx.beginPath();
+    ctx.arc(nx, ny, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "700 11px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(String(idx + 1), nx, ny + 4);
+  });
+  ctx.textAlign = "left";
+
+  // Right evidence scorecard
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(406, 76, 212, 200);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeRect(406, 76, 212, 200);
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "600 16px system-ui, -apple-system, sans-serif";
+  ctx.fillText("Citation Audit", 424, 106);
+
+  const bars = [
+    { label: "Grounded", pct: 0.92, color: "#0f766e" },
+    { label: "Primary", pct: 0.78, color: "#0284c7" },
+    { label: "Cross-check", pct: 0.84, color: "#15803d" },
+  ];
+  bars.forEach((b, i) => {
+    const y = 132 + i * 44;
+    ctx.fillStyle = "#475569";
+    ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+    ctx.fillText(b.label, 424, y);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(424, y + 8, 176, 12);
+    ctx.fillStyle = b.color;
+    ctx.fillRect(424, y + 8, 176 * b.pct, 12);
+  });
+
+  // Footer source strip
+  ["[1] Primary docs", "[2] Benchmarks", "[3] Contradictions"].forEach((s, i) => {
+    const x = 22 + i * 204;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, 296, 190, 62);
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.strokeRect(x, 296, 190, 62);
+    ctx.fillStyle = "#0f766e";
+    ctx.fillRect(x, 296, 6, 62);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "600 14px system-ui, -apple-system, sans-serif";
+    ctx.fillText(s, x + 18, 333);
+  });
+
+  return configureTexture(canvas, anisotropy, true);
+}
+
+export function createBrainstormBoardTexture(
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 640;
+  const h = 384;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#fdfdfc";
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle dot grid
+  ctx.fillStyle = "#cbd5e1";
+  for (let y = 72; y < h - 16; y += 24) {
+    for (let x = 24; x < w - 16; x += 24) {
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  ctx.fillStyle = "#4f46e5";
+  ctx.fillRect(0, 0, w, 52);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "600 23px system-ui, -apple-system, sans-serif";
+  ctx.fillText("Brainstorming Lounge", 22, 34);
+  ctx.font = "500 14px ui-monospace, monospace";
+  ctx.textAlign = "right";
+  ctx.fillText("IDEATE · CLUSTER · PRIORITIZE", w - 22, 33);
+  ctx.textAlign = "left";
+
+  // Connector arrows between mind-map notes
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([6, 5]);
+  [[112, 148, 290, 185], [112, 268, 290, 185], [350, 185, 515, 138], [350, 185, 515, 258]].forEach(
+    ([x1, y1, x2, y2]) => {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+  );
+  ctx.setLineDash([]);
+
+  const notes = [
+    { x: 40, y: 92, w: 144, h: 100, bg: "#fef3c7", bar: "#d97706", title: "Problem", lines: ["User friction", "Latency spikes"] },
+    { x: 40, y: 214, w: 144, h: 100, bg: "#e0e7ff", bar: "#4f46e5", title: "Concepts", lines: ["Live streams", "Smart routing"] },
+    { x: 242, y: 128, w: 162, h: 122, bg: "#ccfbf1", bar: "#0f766e", title: "Core Bet", lines: ["Ship v1 fast", "Measure signal", "Keep it simple"] },
+    { x: 454, y: 86, w: 148, h: 98, bg: "#dcfce7", bar: "#15803d", title: "Quick Wins", lines: ["Preset rooms", "Clean defaults"] },
+    { x: 454, y: 212, w: 148, h: 98, bg: "#ffe4e6", bar: "#e11d48", title: "Risks", lines: ["Scope creep", "Edge cases"] },
+  ];
+  notes.forEach((n) => {
+    ctx.fillStyle = n.bg;
+    ctx.fillRect(n.x, n.y, n.w, n.h);
+    ctx.fillStyle = n.bar;
+    ctx.fillRect(n.x, n.y, n.w, 8);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "600 15px system-ui, -apple-system, sans-serif";
+    ctx.fillText(n.title, n.x + 14, n.y + 30);
+    ctx.fillStyle = "#475569";
+    ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+    n.lines.forEach((l, li) => ctx.fillText(l, n.x + 14, n.y + 56 + li * 22));
+  });
+
+  return configureTexture(canvas, anisotropy, true);
+}
+
+export function createDevPipelineTexture(
+  runningCount: number,
+  queuedCount: number,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 640;
+  const h = 384;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(0, 0, w, 54);
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "600 22px system-ui, -apple-system, sans-serif";
+  ctx.fillText("Development Office", 22, 34);
+  ctx.fillStyle = "#34d399";
+  ctx.font = "500 14px ui-monospace, monospace";
+  ctx.textAlign = "right";
+  ctx.fillText(`RUN ${runningCount} · QUEUE ${queuedCount}`, w - 22, 34);
+  ctx.textAlign = "left";
+
+  // Pipeline stage boxes
+  const stages = [
+    { label: "Compile", status: "PASS", color: "#10b981" },
+    { label: "Lint", status: "PASS", color: "#10b981" },
+    { label: "Tests", status: runningCount > 0 ? "LIVE" : "READY", color: runningCount > 0 ? "#38bdf8" : "#10b981" },
+    { label: "Deploy", status: "GATE", color: "#f59e0b" },
+  ];
+  stages.forEach((s, i) => {
+    const x = 22 + i * 152;
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(x, 78, 138, 86);
+    ctx.fillStyle = s.color;
+    ctx.fillRect(x, 78, 138, 5);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "600 16px system-ui, -apple-system, sans-serif";
+    ctx.fillText(s.label, x + 16, 114);
+    ctx.fillStyle = s.color;
+    ctx.font = "700 14px ui-monospace, monospace";
+    ctx.fillText(s.status, x + 16, 144);
+  });
+
+  // Code diff panel
+  ctx.fillStyle = "#0b1220";
+  ctx.fillRect(22, 186, 596, 174);
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(22, 186, 596, 174);
+
+  const lines = [
+    { text: "  function buildWingRooms(scene, mats) {", color: "#94a3b8" },
+    { text: "+   addDeepResearchLab(wing, mats.teal);", color: "#34d399" },
+    { text: "+   addBrainstormingStudio(wing, mats.indigo);", color: "#34d399" },
+    { text: "+   addDevelopmentWorkshop(wing, mats.blue);", color: "#34d399" },
+    { text: "    return { rooms: 3, doorways: 3, status: 'ok' };", color: "#7dd3fc" },
+    { text: "  }", color: "#94a3b8" },
+  ];
+  ctx.font = "500 15px ui-monospace, monospace";
+  lines.forEach((l, i) => {
+    ctx.fillStyle = l.color;
+    ctx.fillText(l.text, 38, 222 + i * 24);
+  });
+
+  return configureTexture(canvas, anisotropy, true);
+}
+
+export function createApprovalsScreenTexture(
+  pendingCount: number,
+  autoApprove: boolean,
+  activeBotName: string,
+  activeToolName: string,
+  activeSummary: string,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 768;
+  const h = 480;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+
+  // Background gradient - sleek dark cyber / modern command aesthetic
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+  bgGrad.addColorStop(0, "#090d16");
+  bgGrad.addColorStop(1, "#030712");
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Outer border with subtle glow
+  ctx.strokeStyle = autoApprove ? "#059669" : pendingCount > 0 ? "#d97706" : "#2563eb";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+
+  // Top header bar
+  ctx.fillStyle = "#111827";
+  ctx.fillRect(4, 4, w - 8, 64);
+  ctx.fillStyle = "#38bdf8";
+  ctx.font = "700 22px system-ui, -apple-system, sans-serif";
+  ctx.fillText("🛡️ GOVERNANCE & APPROVALS CONSOLE", 24, 42);
+
+  // Auto-approve mode badge (top right)
+  const modeBadgeX = w - 240;
+  if (autoApprove) {
+    ctx.fillStyle = "#064e3b";
+    ctx.fillRect(modeBadgeX, 16, 216, 40);
+    ctx.strokeStyle = "#10b981";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(modeBadgeX, 16, 216, 40);
+    ctx.fillStyle = "#34d399";
+    ctx.font = "700 15px ui-monospace, monospace";
+    ctx.fillText("⚡ AUTO-APPROVE: ON", modeBadgeX + 16, 42);
+  } else {
+    ctx.fillStyle = "#451a03";
+    ctx.fillRect(modeBadgeX, 16, 216, 40);
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(modeBadgeX, 16, 216, 40);
+    ctx.fillStyle = "#fbbf24";
+    ctx.font = "700 15px ui-monospace, monospace";
+    ctx.fillText("● MANUAL REVIEW", modeBadgeX + 24, 42);
+  }
+
+  // Main status card
+  if (pendingCount > 0) {
+    // Amber alert header
+    ctx.fillStyle = "#1e1b18";
+    ctx.fillRect(24, 88, w - 48, 88);
+    ctx.strokeStyle = "#b45309";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(24, 88, w - 48, 88);
+
+    ctx.fillStyle = "#fbbf24";
+    ctx.font = "800 32px ui-monospace, monospace";
+    ctx.fillText(`${pendingCount} PENDING AUTHORIZATION${pendingCount > 1 ? "S" : ""}`, 44, 134);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = "500 15px system-ui, -apple-system, sans-serif";
+    ctx.fillText("Human-in-the-loop action gate requiring authorization", 44, 160);
+
+    // Active item card
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(24, 196, w - 48, 180);
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(24, 196, w - 48, 180);
+
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = "700 17px system-ui, -apple-system, sans-serif";
+    ctx.fillText(`BOT: ${activeBotName || "Agent"}`, 44, 232);
+
+    ctx.fillStyle = "#a855f7";
+    ctx.font = "700 15px ui-monospace, monospace";
+    ctx.fillText(`TOOL: ${activeToolName || "workspace_write"}`, 44, 266);
+
+    ctx.fillStyle = "#f1f5f9";
+    ctx.font = "500 16px system-ui, -apple-system, sans-serif";
+    const summaryText = (activeSummary || "Awaiting verification...").slice(0, 68);
+    ctx.fillText(summaryText, 44, 304);
+
+    // Render interactive simulation buttons on screen
+    ctx.fillStyle = "#065f46";
+    ctx.fillRect(44, 328, 160, 36);
+    ctx.fillStyle = "#34d399";
+    ctx.font = "700 14px ui-monospace, monospace";
+    ctx.fillText("✓ APPROVE", 82, 352);
+
+    ctx.fillStyle = "#881337";
+    ctx.fillRect(224, 328, 140, 36);
+    ctx.fillStyle = "#fb7185";
+    ctx.font = "700 14px ui-monospace, monospace";
+    ctx.fillText("✕ DENY", 268, 352);
+  } else {
+    // All clear green status
+    ctx.fillStyle = "#06281e";
+    ctx.fillRect(24, 88, w - 48, 140);
+    ctx.strokeStyle = "#059669";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(24, 88, w - 48, 140);
+
+    ctx.fillStyle = "#34d399";
+    ctx.font = "800 34px ui-monospace, monospace";
+    ctx.fillText("✓ ALL ACTIONS AUTHORIZED", 44, 148);
+    ctx.fillStyle = "#a7f3d0";
+    ctx.font = "500 17px system-ui, -apple-system, sans-serif";
+    ctx.fillText("Governance queue is clear • Bots executing within policy bounds", 44, 188);
+
+    // Quick policy status box
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(24, 248, w - 48, 128);
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(24, 248, w - 48, 128);
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "600 16px system-ui, -apple-system, sans-serif";
+    ctx.fillText(
+      autoApprove
+        ? "Auto-approve policy active: Tools execute seamlessly without human blocking."
+        : "Manual review mode active: Risky tool mutations pause for human sign-off.",
+      44,
+      294
+    );
+    ctx.fillStyle = "#64748b";
+    ctx.font = "500 14px ui-monospace, monospace";
+    ctx.fillText("Security checks passed · Least-privilege role boundaries enforced", 44, 334);
+  }
+
+  // Interactive footer prompt
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(4, h - 68, w - 8, 64);
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "600 16px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("👆 CLICK SCREEN TO MANUALLY APPROVE OR TOGGLE AUTO-APPROVE", w / 2, h - 28);
+  ctx.textAlign = "left";
+
+  return configureTexture(canvas, anisotropy, true);
+}
+
+

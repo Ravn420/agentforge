@@ -95,6 +95,9 @@ export function getProviderKeyForModel(modelId?: string): string {
   if (raw === "abliteration" || raw.startsWith("abliteration-")) {
     return "abliteration";
   }
+  if (raw === "manus" || raw.startsWith("manus-") || raw.startsWith("manus:") || raw.startsWith("manus/")) {
+    return "manus";
+  }
   if (raw === "copilot" || raw === "githubcopilot" || raw.startsWith("copilot-")) {
     return "githubcopilot";
   }

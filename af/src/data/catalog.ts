@@ -9,7 +9,7 @@ export interface ModelCatalogItem {
   name: string;
   provider: string;
   access: string;
-  badge: "Free" | "Hosted" | "Copilot" | "Venice" | "Abliteration" | "AgentRouter" | "Local";
+  badge: "Free" | "Hosted" | "Copilot" | "Venice" | "Abliteration" | "AgentRouter" | "Manus" | "Local";
 }
 
 export const MODELS: ModelCatalogItem[] = [
@@ -86,6 +86,12 @@ export const MODELS: ModelCatalogItem[] = [
   { id: "abliteration-gemma-2-27b-it", name: "Abliteration Gemma 2 27B", provider: "Abliteration.ai", access: "Free Pool · Multilingual", badge: "Abliteration" },
   { id: "abliteration-phi-4", name: "Abliteration Phi-4", provider: "Abliteration.ai", access: "Free Pool · Compact", badge: "Abliteration" },
   { id: "abliteration-llama-3.1-8b-instruct", name: "Abliteration Llama 3.1 8B", provider: "Abliteration.ai", access: "Free Pool · Ultra Fast", badge: "Abliteration" },
+
+  // Manus AI Multi-Account Pool Models
+  { id: "manus-1.6", name: "Manus 1.6", provider: "Manus AI", access: "Multi-Account Pool · Balanced", badge: "Manus" },
+  { id: "manus-1.6-lite", name: "Manus 1.6 Lite", provider: "Manus AI", access: "Multi-Account Pool · Fast", badge: "Manus" },
+  { id: "manus-1.6-max", name: "Manus 1.6 Max", provider: "Manus AI", access: "Multi-Account Pool · Deep Agent", badge: "Manus" },
+  { id: "manus-agent", name: "Manus Autonomous Agent", provider: "Manus AI", access: "Multi-Account Pool · Sandbox", badge: "Manus" },
 ];
 
 export const SEARCH_PROVIDERS = [
@@ -397,4 +403,31 @@ export interface VenicePoolState {
   testModel?: string;
   testing?: boolean;
   testResult?: any;
+}
+
+export interface ManusAccountPublic {
+  id: string;
+  label: string;
+  maskedKey: string;
+  enabled: boolean;
+  status: "active" | "cooling" | "error";
+  cooldownUntil: number | null;
+  activeTasks: number;
+  completionsCount: number;
+  lastUsedAt: string | null;
+  lastError: string | null;
+  source: "env" | "vault";
+  createdAt: string;
+}
+
+export interface ManusPoolStatusResponse {
+  success: boolean;
+  pool: ManusAccountPublic[];
+  activeAccount: ManusAccountPublic | null;
+  totalAccounts: number;
+  enabledCount: number;
+  activeCount: number;
+  coolingCount: number;
+  inFlightTotal: number;
+  totalCompletions: number;
 }

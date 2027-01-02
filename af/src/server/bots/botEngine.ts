@@ -17,16 +17,25 @@ import { getSkillById, loadSkillsList } from "./skillLoader";
 import {
   boundOutput,
   buildToolPromptSchema,
+  computeEffectiveToolIds,
   getRegisteredTool,
 } from "./toolRegistry";
 import { emitOfficeEvent } from "./officeEvents";
+import {
+  emitTaskEvent,
+  getTurnLiveEvents,
+  startTaskTurn,
+  updateTaskEvent,
+} from "./taskLiveStream";
 import type {
   ApprovalRequest,
+  BotEvalCase,
   BotGroupChat,
   BotPlatform,
   BotProfile,
   BotRoutine,
   BotRunResult,
+  BotRunTrace,
   BotTeam,
   BotTeamRunRecord,
   BotTeamRunStep,
@@ -42,6 +51,33 @@ let routineTimer: ReturnType<typeof setInterval> | null = null;
 const runningRoutineIds = new Set<string>();
 const runningGroupIds = new Set<string>();
 const runningTeamIds = new Set<string>();
+const botRunTimestamps = new Map<string, number[]>();
+
+function checkAndRecordBotRateLimit(bot: BotProfile): void {
+  const cap = typeof bot.maxRunsPerHour === "number" ? bot.maxRunsPerHour : 60;
+  if (cap <= 0) return;
+  const now = Date.now();
+  const cutoff = now - 60 * 60 * 1000;
+  const recent = (botRunTimestamps.get(bot.id) || []).filter((ts) => ts > cutoff);
+  if (recent.length >= cap) {
+    throw new Error(
+      `Rate limit reached for ${bot.name} (${cap} runs/hour). Raise the budget in Runtime settings or wait before retrying.`
+    );
+  }
+  recent.push(now);
+  botRunTimestamps.set(bot.id, recent);
+}
+
+function recordBotRunTrace(botId: string, trace: BotRunTrace, bumpCount = true): void {
+  mutateBotsStore((s) => {
+    const b = s.bots.find((x) => x.id === botId);
+    if (!b) return;
+    b.lastActiveAt = trace.timestamp;
+    if (bumpCount) b.runCount = (b.runCount || 0) + 1;
+    const prev = Array.isArray(b.recentRuns) ? b.recentRuns : [];
+    b.recentRuns = [trace, ...prev].slice(0, 20);
+  });
+}
 
 export interface ResolvedRuntime {
   provider: string;
@@ -64,6 +100,14 @@ export function resolveBotRuntime(model?: string): ResolvedRuntime {
       provider: "agentrouter",
       model: m,
       apiMode: isAnthropic ? "anthropic-messages" : "openai-chat",
+      availableProviderCount: providerCount,
+    };
+  }
+  if (m === "manus" || m.startsWith("manus-") || m.startsWith("manus:")) {
+    return {
+      provider: "manus",
+      model: m,
+      apiMode: "manus-multi-account-pool",
       availableProviderCount: providerCount,
     };
   }
@@ -111,12 +155,14 @@ function buildSystemContext(
   bot: BotProfile,
   platform: BotPlatform,
   turnOrigin: string,
-  queryText: string
+  queryText: string,
+  allowedToolsOverride?: string[]
 ): string {
   const store = loadBotsStore();
   const skills = loadSkillsList(platform).filter((s) => bot.enabledSkills.includes(s.id));
   const wsFiles = listBotWorkspaceFiles(bot.id);
-  const toolBlock = buildToolPromptSchema(platform);
+  const effectiveTools = computeEffectiveToolIds(bot.enabledTools, allowedToolsOverride);
+  const toolBlock = buildToolPromptSchema(platform, effectiveTools);
 
   const skillText =
     skills.length > 0
@@ -161,17 +207,55 @@ function buildSystemContext(
       ? wsFiles.slice(0, 20).map((f) => `- ${f.path} (${f.size}B)`).join("\n")
       : "(empty workspace)";
 
+  const identity = bot.identity;
+  const identityLines: string[] = [];
+  if (identity) {
+    identityLines.push(`Handle: @${identity.handle} | Version: ${identity.version} | Owner: ${identity.owner}`);
+    if (identity.tagline) identityLines.push(`Tagline: ${identity.tagline}`);
+    if (identity.voiceTone) identityLines.push(`Voice & Tone: ${identity.voiceTone}`);
+    identityLines.push(
+      `Verbosity: ${identity.verbosity} | Preferred Output Format: ${identity.outputFormat}`
+    );
+    if (identity.principles.length > 0) {
+      identityLines.push(
+        `Core Principles:\n${identity.principles.map((p) => `- ${p}`).join("\n")}`
+      );
+    }
+    if (identity.boundaries.length > 0) {
+      identityLines.push(
+        `HARD BOUNDARIES (never violate):\n${identity.boundaries.map((b) => `- ${b}`).join("\n")}`
+      );
+    }
+    if (identity.handoffs.length > 0) {
+      identityLines.push(
+        `Handoffs / Escalation:\n${identity.handoffs.map((h) => `- ${h}`).join("\n")}`
+      );
+    }
+  }
+
   return [
-    `You are ${bot.name} (${bot.role}), an AgentForge Bot.`,
+    `You are ${bot.name}${identity ? ` (@${identity.handle})` : ""} (${bot.role}), an AgentForge Bot.`,
     bot.systemPrompt,
+    identityLines.length > 0 ? `\n## Identity & Soul\n${identityLines.join("\n")}` : "",
     `Turn Origin: ${turnOrigin} | Platform: ${platform} | Require Approval Policy: ${bot.requireApproval ? "ENABLED (fail-closed)" : "CUSTOM"}`,
     `\n## Shared Universal Brain\n${brainText}`,
     `\n## Personal Bot Memory\n${memoryText}`,
     `\n## Isolated Workspace Files\n${wsText}`,
     `\n## Enabled Skills\n${skillText}`,
     `\n## Available Tools (${platform})\n${toolBlock}`,
+    `\nIf you need to think through multi-step decisions briefly, you may place concise reasoning inside <thinking>...</thinking> tags before your final reply (this will be shown in the collapsible thinking panel and stripped from your answer).`,
     `\nIf you need to invoke a tool, emit ONE fenced block exactly like:\n\`\`\`tool\n{"tool": "tool_id", "args": {...}, "summary": "Short reason"}\n\`\`\`\nOtherwise answer directly in clear, concise prose. Never fabricate tool results or credentials.`,
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function extractThinkingBlock(raw: string): { thinking?: string; cleaned: string } {
+  const match = raw.match(/<thinking>([\s\S]*?)<\/thinking>/i);
+  if (!match) return { cleaned: raw };
+  const thinking = match[1].trim().slice(0, 1200) || undefined;
+  const cleaned = raw.replace(match[0], "").trim();
+  return { thinking, cleaned: cleaned || raw };
 }
 
 function parseToolCall(reply: string): {
@@ -219,11 +303,16 @@ export async function runBotTurn(params: {
   historyContext?: string;
   timeoutMs?: number;
   forceSkillId?: string;
+  allowedToolsOverride?: string[];
 }): Promise<BotRunResult> {
   const start = Date.now();
   const store = loadBotsStore();
   const bot = store.bots.find((b) => b.id === params.botId);
   if (!bot) throw new Error(`Bot not found: ${params.botId}`);
+
+  if (bot.status === "paused") {
+    throw new Error(`Bot "${bot.name}" is currently paused. Resume it in its header to run tasks.`);
+  }
 
   const platform: BotPlatform = params.platform || "web";
   if (!bot.platforms.includes(platform)) {
@@ -234,7 +323,47 @@ export async function runBotTurn(params: {
   const boundedPrompt = String(params.prompt || "").trim().slice(0, MAX_PROMPT_CHARS);
   if (!boundedPrompt) throw new Error("Prompt cannot be empty.");
 
-  const runtime = resolveBotRuntime(bot.model);
+  checkAndRecordBotRateLimit(bot);
+
+  const effectiveTools = computeEffectiveToolIds(
+    bot.enabledTools,
+    params.allowedToolsOverride
+  );
+  const effectiveTemp =
+    typeof bot.temperature === "number" && Number.isFinite(bot.temperature)
+      ? Math.min(1, Math.max(0, bot.temperature))
+      : 0.35;
+  const effectiveTimeoutMs =
+    params.timeoutMs ||
+    (typeof bot.timeoutSeconds === "number" && bot.timeoutSeconds >= 5
+      ? bot.timeoutSeconds * 1000
+      : DEFAULT_TIMEOUT_MS);
+  const effectiveMaxOutput =
+    typeof bot.maxOutputChars === "number" && bot.maxOutputChars >= 500
+      ? Math.min(16_000, bot.maxOutputChars)
+      : MAX_OUTPUT_CHARS;
+  let activeModel = bot.model;
+  let usedFallback = false;
+  let runtime = resolveBotRuntime(activeModel);
+  const liveTaskKey = turnOrigin.startsWith("kanban_dispatch:")
+    ? `kanban:${turnOrigin.slice("kanban_dispatch:".length)}`
+    : `bot:${bot.id}`;
+  const turnIndex = startTaskTurn(liveTaskKey, `${bot.name} starting turn...`);
+
+  const brainLoadedCount = store.brainSettings.enabled
+    ? selectRelevantBrainEntries(
+        `${boundedPrompt} ${params.historyContext || ""}`,
+        store.brainSettings.maxInjectedEntries
+      ).length
+    : 0;
+  emitTaskEvent(liveTaskKey, {
+    turnIndex,
+    kind: "memory",
+    title: "Loaded memory & workspace context",
+    detail: `${bot.memory.length} personal notes · ${brainLoadedCount} shared Brain notes · ${listBotWorkspaceFiles(bot.id).length} workspace files`,
+    status: "done",
+  });
+
   emitOfficeEvent({
     kind: "run_start",
     botId: bot.id,
@@ -254,7 +383,8 @@ export async function runBotTurn(params: {
     bot,
     platform,
     turnOrigin,
-    `${boundedPrompt} ${params.historyContext || ""}`
+    `${boundedPrompt} ${params.historyContext || ""}`,
+    params.allowedToolsOverride
   );
 
   if (params.forceSkillId) {
@@ -272,16 +402,111 @@ export async function runBotTurn(params: {
     .filter(Boolean)
     .join("\n\n");
 
-  const rawReply = await fetchWithTimeout(
-    executeUniversalModelCompletion({
-      model: bot.model,
-      prompt: fullPrompt,
-      temperature: 0.35,
-    }),
-    params.timeoutMs || DEFAULT_TIMEOUT_MS
-  );
+  const thinkingStart = Date.now();
+  const thinkingEvent = emitTaskEvent(liveTaskKey, {
+    turnIndex,
+    kind: "thinking",
+    title: `Thinking with ${runtime.model}...`,
+    status: "running",
+  });
 
-  let replyText = boundOutput(rawReply || "(No response returned by model.)", MAX_OUTPUT_CHARS);
+  let rawReply: string;
+  try {
+    rawReply = await fetchWithTimeout(
+      executeUniversalModelCompletion({
+        model: activeModel,
+        prompt: fullPrompt,
+        temperature: effectiveTemp,
+      }),
+      effectiveTimeoutMs
+    );
+  } catch (primaryErr: any) {
+    if (bot.fallbackModel && bot.fallbackModel !== bot.model) {
+      activeModel = bot.fallbackModel;
+      runtime = resolveBotRuntime(activeModel);
+      usedFallback = true;
+      emitTaskEvent(liveTaskKey, {
+        turnIndex,
+        kind: "fallback",
+        title: `Primary model failed — switching to ${runtime.model}`,
+        detail: String(primaryErr?.message || "Primary model unavailable").slice(0, 220),
+        status: "done",
+      });
+      try {
+        rawReply = await fetchWithTimeout(
+          executeUniversalModelCompletion({
+            model: activeModel,
+            prompt: fullPrompt,
+            temperature: effectiveTemp,
+          }),
+          effectiveTimeoutMs
+        );
+      } catch (fallbackErr: any) {
+        updateTaskEvent(liveTaskKey, thinkingEvent.id, {
+          status: "error",
+          title: `Model call failed (${runtime.model})`,
+          detail: String(fallbackErr?.message || "Failed"),
+          durationMs: Date.now() - thinkingStart,
+        });
+        emitTaskEvent(liveTaskKey, {
+          turnIndex,
+          kind: "error",
+          title: "Turn failed",
+          detail: String(fallbackErr?.message || "Primary & fallback models failed"),
+          status: "error",
+        });
+        recordBotRunTrace(bot.id, {
+          id: makeBotId("run"),
+          origin: turnOrigin,
+          modelUsed: runtime.model,
+          durationMs: Date.now() - start,
+          status: "error",
+          timestamp: new Date().toISOString(),
+          summary: String(fallbackErr?.message || "Primary & fallback models failed").slice(0, 140),
+        });
+        throw fallbackErr;
+      }
+    } else {
+      updateTaskEvent(liveTaskKey, thinkingEvent.id, {
+        status: "error",
+        title: `Model call failed (${runtime.model})`,
+        detail: String(primaryErr?.message || "Failed"),
+        durationMs: Date.now() - thinkingStart,
+      });
+      emitTaskEvent(liveTaskKey, {
+        turnIndex,
+        kind: "error",
+        title: "Turn failed",
+        detail: String(primaryErr?.message || "Model call failed"),
+        status: "error",
+      });
+      recordBotRunTrace(bot.id, {
+        id: makeBotId("run"),
+        origin: turnOrigin,
+        modelUsed: runtime.model,
+        durationMs: Date.now() - start,
+        status: "error",
+        timestamp: new Date().toISOString(),
+        summary: String(primaryErr?.message || "Model call failed").slice(0, 140),
+      });
+      throw primaryErr;
+    }
+  }
+
+  const parsedThought = extractThinkingBlock(rawReply || "");
+  updateTaskEvent(liveTaskKey, thinkingEvent.id, {
+    status: "done",
+    title: parsedThought.thinking
+      ? `Thought with ${runtime.model}`
+      : `Reasoned with ${runtime.model}`,
+    detail: parsedThought.thinking,
+    durationMs: Date.now() - thinkingStart,
+  });
+
+  let replyText = boundOutput(
+    parsedThought.cleaned || "(No response returned by model.)",
+    effectiveMaxOutput
+  );
   let toolUsed: string | undefined;
   let toolResult: string | undefined;
   let approvalRequest: ApprovalRequest | undefined;
@@ -293,9 +518,33 @@ export async function runBotTurn(params: {
     const tool = getRegisteredTool(call.toolId);
     if (tool && tool.platforms.includes(platform)) {
       toolUsed = tool.id;
+      const toolAllowed =
+        effectiveTools === undefined || effectiveTools.includes(tool.id);
+      const toolEvent = emitTaskEvent(liveTaskKey, {
+        turnIndex,
+        kind: "tool_call",
+        title: `Calling ${tool.name}`,
+        toolId: tool.id,
+        argsPreview: JSON.stringify(call.args || {}).slice(0, 500),
+        status: "running",
+      });
+      if (!toolAllowed) {
+        toolResult = `Blocked: tool "${tool.id}" is not assigned to this bot or team.`;
+        updateTaskEvent(liveTaskKey, toolEvent.id, {
+          status: "error",
+          title: `Blocked ${tool.name}`,
+          detail: toolResult,
+        });
+        replyText = `${call.cleanedReply}\n\n[Tool blocked: ${tool.id} is not assigned to this bot/team.]`.trim();
+      } else {
       const decision = shouldRequireApproval(bot, tool.id, tool.requireApproval);
       if (decision === "deny") {
         toolResult = `Blocked by ToolPolicy deny list (${tool.id}).`;
+        updateTaskEvent(liveTaskKey, toolEvent.id, {
+          status: "error",
+          title: `Denied ${tool.name}`,
+          detail: toolResult,
+        });
         replyText = `${call.cleanedReply}\n\n[Tool blocked: ${tool.id} is on the deny list.]`.trim();
       } else if (decision === "approve") {
         approvalRequest = mutateBotsStore((s) => {
@@ -314,6 +563,19 @@ export async function runBotTurn(params: {
           s.approvals.push(req);
           return req;
         });
+        updateTaskEvent(liveTaskKey, toolEvent.id, {
+          status: "pending",
+          title: `Approval needed: ${tool.name}`,
+          detail: call.summary,
+        });
+        emitTaskEvent(liveTaskKey, {
+          turnIndex,
+          kind: "approval",
+          title: `Paused for approval (${tool.name})`,
+          detail: call.summary,
+          toolId: tool.id,
+          status: "pending",
+        });
         emitOfficeEvent({
           kind: tool.id === "brain_save" ? "brain_write_pending" : "approval_created",
           botId: bot.id,
@@ -324,6 +586,7 @@ export async function runBotTurn(params: {
           (call.cleanedReply ? `${call.cleanedReply}\n\n` : "") +
           `Approval required before running **${tool.name}** (\`${tool.id}\`): ${call.summary}. Review in the Approvals tab.`;
       } else {
+        const toolStart = Date.now();
         emitOfficeEvent({
           kind: tool.id === "brain_search" ? "brain_read" : "tool_call",
           botId: bot.id,
@@ -337,24 +600,64 @@ export async function runBotTurn(params: {
             platform,
             turnOrigin,
           });
-          if (tool.id === "memory_append" || tool.id === "brain_save") memoryUpdated = true;
+          updateTaskEvent(liveTaskKey, toolEvent.id, {
+            status: "done",
+            title: `Ran ${tool.name}`,
+            detail: toolResult.slice(0, 900),
+            durationMs: Date.now() - toolStart,
+          });
+          if (tool.id === "memory_append" || tool.id === "brain_save") {
+            memoryUpdated = true;
+            emitTaskEvent(liveTaskKey, {
+              turnIndex,
+              kind: "memory",
+              title:
+                tool.id === "brain_save"
+                  ? "Saved note to Shared Brain"
+                  : `Updated ${bot.name}'s memory`,
+              detail: call.summary || toolResult.slice(0, 300),
+              status: "done",
+            });
+          }
           replyText =
             (call.cleanedReply ? `${call.cleanedReply}\n\n` : "") +
             `Tool \`${tool.id}\` result:\n${toolResult}`;
         } catch (err: any) {
           toolResult = `Tool error: ${err?.message || "Failed"}`;
+          updateTaskEvent(liveTaskKey, toolEvent.id, {
+            status: "error",
+            title: `${tool.name} failed`,
+            detail: toolResult,
+            durationMs: Date.now() - toolStart,
+          });
           replyText = `${call.cleanedReply}\n\nTool \`${tool.id}\` error: ${err?.message || "Failed"}`.trim();
         }
+      }
       }
     }
   }
 
-  mutateBotsStore((s) => {
-    const b = s.bots.find((x) => x.id === bot.id);
-    if (b) {
-      b.lastActiveAt = new Date().toISOString();
-      b.runCount = (b.runCount || 0) + 1;
-    }
+  const durationMs = Date.now() - start;
+  recordBotRunTrace(bot.id, {
+    id: makeBotId("run"),
+    origin: turnOrigin,
+    modelUsed: runtime.model,
+    durationMs,
+    status: approvalRequest ? "approval_pending" : usedFallback ? "fallback" : "ok",
+    toolUsed,
+    timestamp: new Date().toISOString(),
+    summary: boundedPrompt.replace(/\s+/g, " ").slice(0, 120),
+  });
+
+  emitTaskEvent(liveTaskKey, {
+    turnIndex,
+    kind: "done",
+    title: approvalRequest
+      ? `Turn paused for approval (${(durationMs / 1000).toFixed(1)}s)`
+      : `Completed turn in ${(durationMs / 1000).toFixed(1)}s`,
+    detail: `Model: ${runtime.model}${toolUsed ? ` · Tool: ${toolUsed}` : ""}${memoryUpdated ? " · Memory updated" : ""}`,
+    status: approvalRequest ? "pending" : "done",
+    durationMs,
   });
 
   emitOfficeEvent({
@@ -363,7 +666,7 @@ export async function runBotTurn(params: {
     zone: approvalRequest ? "approvals" : params.forceSkillId ? "gym" : "desks",
     summary: approvalRequest
       ? `${bot.name} paused for approval`
-      : `${bot.name} finished in ${((Date.now() - start) / 1000).toFixed(1)}s`,
+      : `${bot.name} finished in ${(durationMs / 1000).toFixed(1)}s`,
   });
 
   return {
@@ -375,8 +678,49 @@ export async function runBotTurn(params: {
     toolResult,
     approvalRequest,
     memoryUpdated,
-    durationMs: Date.now() - start,
+    durationMs,
+    thinking: parsedThought.thinking,
+    liveEvents: getTurnLiveEvents(liveTaskKey, turnIndex),
   };
+}
+
+export async function runBotEvalCase(
+  botId: string,
+  evalId: string
+): Promise<{ evalCase: BotEvalCase; run: BotRunResult }> {
+  const store = loadBotsStore();
+  const bot = store.bots.find((b) => b.id === botId);
+  if (!bot) throw new Error("Bot not found.");
+  const target = (bot.evalCases || []).find((e) => e.id === evalId);
+  if (!target) throw new Error("Test case not found.");
+
+  const run = await runBotTurn({
+    botId: bot.id,
+    prompt: target.prompt,
+    platform: bot.platforms.includes("web") ? "web" : bot.platforms[0] || "web",
+    turnOrigin: `eval:${evalId}`,
+  });
+
+  const expected = (target.expectedContains || "").trim().toLowerCase();
+  const passed = expected
+    ? run.reply.toLowerCase().includes(expected)
+    : run.reply.trim().length > 0 && !run.reply.startsWith("(No response");
+  const now = new Date().toISOString();
+  const preview = run.reply.replace(/\s+/g, " ").slice(0, 220);
+
+  const updatedEval = mutateBotsStore((s) => {
+    const b = s.bots.find((x) => x.id === botId);
+    if (!b) throw new Error("Bot disappeared.");
+    const list = Array.isArray(b.evalCases) ? b.evalCases : [];
+    const ev = list.find((e) => e.id === evalId);
+    if (!ev) throw new Error("Test case disappeared.");
+    ev.lastPassed = passed;
+    ev.lastReplyPreview = preview;
+    ev.lastRunAt = now;
+    return { ...ev };
+  });
+
+  return { evalCase: updatedEval, run };
 }
 
 export async function decideApprovalRequest(params: {
@@ -394,8 +738,20 @@ export async function decideApprovalRequest(params: {
   let executionResult: string | undefined;
   if (params.decision === "approved") {
     const tool = getRegisteredTool(target.toolId);
+    const bot = store.bots.find((b) => b.id === target.botId);
+    const teamMatch = target.origin.startsWith("team:")
+      ? target.origin.split(":")[1]
+      : undefined;
+    const team = teamMatch ? store.teams.find((t) => t.id === teamMatch) : undefined;
+    const effectiveTools = bot
+      ? computeEffectiveToolIds(bot.enabledTools, team?.allowedTools)
+      : [];
     if (!tool) {
       executionResult = `Tool "${target.toolId}" is no longer registered.`;
+    } else if (!bot) {
+      executionResult = `Blocked: bot "${target.botId}" no longer exists.`;
+    } else if (effectiveTools !== undefined && !effectiveTools.includes(tool.id)) {
+      executionResult = `Blocked: tool "${target.toolId}" is no longer assigned to ${bot.name}${team ? ` or team "${team.name}"` : ""}.`;
     } else {
       try {
         executionResult = await tool.execute(target.args || {}, {
@@ -664,6 +1020,7 @@ export async function runBotTeamMission(
             turnOrigin: `team:${teamSnapshot.id}`,
             historyContext: rollingContext ? rollingContext.slice(-5500) : undefined,
             timeoutMs: 40_000,
+            allowedToolsOverride: teamSnapshot.allowedTools,
           });
           anySucceeded = true;
           if (res.approvalRequest) approvalPending = true;
@@ -720,6 +1077,7 @@ export async function runBotTeamMission(
             turnOrigin: `team:${teamSnapshot.id}:synthesis`,
             historyContext: rollingContext.slice(-5500),
             timeoutMs: 40_000,
+            allowedToolsOverride: teamSnapshot.allowedTools,
           });
           if (synth.approvalRequest) approvalPending = true;
           steps.push({
@@ -766,6 +1124,7 @@ export async function runBotTeamMission(
             platform: pickPlatform(bot),
             turnOrigin: `team:${teamSnapshot.id}`,
             timeoutMs: 40_000,
+            allowedToolsOverride: teamSnapshot.allowedTools,
           });
           anySucceeded = true;
           if (res.approvalRequest) approvalPending = true;
@@ -818,6 +1177,7 @@ export async function runBotTeamMission(
             turnOrigin: `team:${teamSnapshot.id}:synthesis`,
             historyContext: roundContext.slice(-5500),
             timeoutMs: 40_000,
+            allowedToolsOverride: teamSnapshot.allowedTools,
           });
           if (synth.approvalRequest) approvalPending = true;
           steps.push({
@@ -1087,10 +1447,15 @@ export async function runManagerDelegation(params: {
       : null;
 
   const workers = store.bots
-    .filter((b) => b.id !== manager.id && (!candidateFilter || candidateFilter.has(b.id)))
+    .filter(
+      (b) =>
+        b.id !== manager.id &&
+        b.status !== "paused" &&
+        (!candidateFilter || candidateFilter.has(b.id))
+    )
     .slice(0, 8);
   if (workers.length === 0) {
-    throw new Error("At least one specialist bot is required to delegate tasks to.");
+    throw new Error("At least one active specialist bot is required to delegate tasks to.");
   }
 
   const pickPlatform = (bot: BotProfile): BotPlatform => {
@@ -1134,7 +1499,7 @@ export async function runManagerDelegation(params: {
     const workerRoster = workers
       .map(
         (w) =>
-          `- id: "${w.id}" | name: "${w.name}" | role: "${w.role}" | description: ${w.description} | skills: ${w.enabledSkills.join(", ") || "general"}`
+          `- id: "${w.id}" | handle: "@${w.identity?.handle || w.id}" | name: "${w.name}" | role: "${w.role}" | tagline: ${w.identity?.tagline || w.description} | skills: ${w.enabledSkills.join(", ") || "general"} | tools: ${Array.isArray(w.enabledTools) ? w.enabledTools.join(", ") || "none" : "all"}`
       )
       .join("\n");
 

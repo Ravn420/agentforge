@@ -4,6 +4,7 @@ import type {
   BotKanbanItem,
   BotProfile,
   BotsSnapshot,
+  BotTeam,
   BrainEntry,
   KanbanColumn,
   OfficeThemeId,
@@ -18,8 +19,11 @@ import {
   getBotAccentColor,
 } from "./officeLayout";
 import {
+  createApprovalsScreenTexture,
   createBrainArchiveTexture,
+  createBrainstormBoardTexture,
   createContactShadowTexture,
+  createDevPipelineTexture,
   createDuskSkyTexture,
   createKanbanBoardTexture,
   createKanbanCardTexture,
@@ -29,6 +33,7 @@ import {
   createNightSkyTexture,
   createOakParquetTexture,
   createPlasterTexture,
+  createResearchBoardTexture,
   createStandupScreenTexture,
   createWindowSkyTexture,
 } from "./officeTextures";
@@ -52,8 +57,16 @@ export interface OfficeSceneHandles {
   updateKanban: (items: BotKanbanItem[], bots: BotProfile[]) => void;
   updateBrainArchive: (entries: BrainEntry[]) => void;
   updateStandupScreen: (snapshot: BotsSnapshot) => void;
+  updateResearchBoard: (brainCount: number) => void;
+  updateDevBoard: (runningCount: number, queuedCount: number) => void;
   updateMcpStatus: (healthy: boolean, activeConcurrent: number) => void;
-  updateApprovalsBadge: (pendingCount: number) => void;
+  updateApprovalsBadge: (
+    pendingCount: number,
+    autoApprove?: boolean,
+    activeSummary?: string,
+    activeBot?: string,
+    activeTool?: string
+  ) => void;
   updateJanitorBadge: (residualCount: number) => void;
   updateGymActive: (active: boolean) => void;
   syncDesksForBots: (bots: BotProfile[], slots: DeskSlot[]) => void;
@@ -77,7 +90,7 @@ export function setupOfficeLighting(
   isSoftwareGl: boolean
 ): OfficeLightingRig {
   scene.background = new THREE.Color(0xdce5ef);
-  scene.fog = new THREE.Fog(0xdce5ef, 28, 58);
+  scene.fog = new THREE.Fog(0xdce5ef, 34, 78);
 
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
@@ -85,20 +98,20 @@ export function setupOfficeLighting(
   pmremGenerator.dispose();
 
   const hemi = new THREE.HemisphereLight(0xeef5ff, 0xa89278, 0.95);
-  hemi.position.set(0, 14, 0);
+  hemi.position.set(OFFICE_DIMS.centerX, 14, 0);
   scene.add(hemi);
 
   const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.85);
-  keyLight.position.set(-14, 18, 12);
+  keyLight.position.set(-10, 19, 14);
   keyLight.castShadow = !isSoftwareGl;
   if (!isSoftwareGl) {
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 48;
-    keyLight.shadow.camera.left = -15;
-    keyLight.shadow.camera.right = 15;
-    keyLight.shadow.camera.top = 13;
-    keyLight.shadow.camera.bottom = -13;
+    keyLight.shadow.camera.far = 64;
+    keyLight.shadow.camera.left = -18;
+    keyLight.shadow.camera.right = 26;
+    keyLight.shadow.camera.top = 15;
+    keyLight.shadow.camera.bottom = -15;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
     keyLight.shadow.radius = 2.5;
@@ -106,7 +119,7 @@ export function setupOfficeLighting(
   scene.add(keyLight);
 
   const rimLight = new THREE.DirectionalLight(0xc7dcf5, 0.7);
-  rimLight.position.set(16, 10, -14);
+  rimLight.position.set(26, 12, -16);
   scene.add(rimLight);
 
   return { envTarget, pmremGenerator, hemi, keyLight, rimLight };
@@ -221,6 +234,7 @@ function buildDeskStation(
   anisotropy: number,
   sharedMats: {
     oak: THREE.Material;
+    walnut?: THREE.Material;
     darkMetal: THREE.Material;
     brushedAlum: THREE.Material;
     chairFabric: THREE.Material;
@@ -274,16 +288,36 @@ function buildDeskStation(
   beam.position.set(0, 0.56, -0.34);
   g.add(beam);
 
-  // Tabletop (beveled feel via layered lip)
-  const top = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.06, 0.92), sharedMats.oak);
+  const isManagerDesk = slot.index === 0;
+
+  // Tabletop (beveled feel via layered lip, wider executive top for manager desk)
+  const topWidth = isManagerDesk ? 2.32 : 2.04;
+  const topDepth = isManagerDesk ? 1.05 : 0.92;
+  const top = new THREE.Mesh(
+    new THREE.BoxGeometry(topWidth, isManagerDesk ? 0.075 : 0.06, topDepth),
+    isManagerDesk ? sharedMats.walnut : sharedMats.oak
+  );
   top.position.set(0, 0.75, 0);
   top.castShadow = true;
   top.receiveShadow = true;
   g.add(top);
 
+  // Executive leather blotter on manager desk
+  if (isManagerDesk) {
+    const blotter = new THREE.Mesh(
+      new THREE.BoxGeometry(1.08, 0.012, 0.52),
+      sharedMats.plasticDark
+    );
+    blotter.position.set(0, 0.792, 0.12);
+    g.add(blotter);
+  }
+
   // Front privacy/modesty screen panel (slight contrast)
-  const modesty = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.28, 0.03), sharedMats.chairFabric);
-  modesty.position.set(0, 0.92, -0.43);
+  const modesty = new THREE.Mesh(
+    new THREE.BoxGeometry(isManagerDesk ? 2.18 : 1.94, isManagerDesk ? 0.36 : 0.28, 0.03),
+    sharedMats.chairFabric
+  );
+  modesty.position.set(0, isManagerDesk ? 0.88 : 0.92, -0.43);
   modesty.castShadow = true;
   g.add(modesty);
 
@@ -380,7 +414,10 @@ function buildDeskStation(
   g.add(mug);
 
   // Nameplate plaque on desk front corner
-  const plateTex = createNameplateTexture("Open Desk", "Available", "#64748b", anisotropy);
+  const defaultPlateTitle = isManagerDesk ? "Director" : "Open Desk";
+  const defaultPlateSub = isManagerDesk ? "Executive Manager (Delegation)" : "Available";
+  const defaultPlateColor = isManagerDesk ? "#6d28d9" : "#64748b";
+  const plateTex = createNameplateTexture(defaultPlateTitle, defaultPlateSub, defaultPlateColor, anisotropy);
   trackTexture(plateTex);
   const nameplateMat = new THREE.MeshStandardMaterial({
     map: plateTex,
@@ -435,6 +472,27 @@ function buildDeskStation(
   backrest.rotation.x = -0.08;
   backrest.castShadow = true;
   chairGroup.add(backrest);
+
+  if (isManagerDesk) {
+    const headrest = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.18, 0.06),
+      sharedMats.chairFabric
+    );
+    headrest.position.set(0, 1.05, 0.22);
+    headrest.castShadow = true;
+    chairGroup.add(headrest);
+
+    [-0.28, 0.28].forEach((ax) => {
+      const armrest = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.22, 0.32),
+        sharedMats.darkMetal
+      );
+      armrest.position.set(ax, 0.62, 0.05);
+      armrest.castShadow = true;
+      chairGroup.add(armrest);
+    });
+  }
+
   g.add(chairGroup);
 
   const proxy = addProxyBox(
@@ -450,7 +508,8 @@ function buildDeskStation(
 
 export function buildOfficeArchitecture(
   slots: DeskSlot[],
-  anisotropy: number
+  anisotropy: number,
+  teams: BotTeam[] = []
 ): OfficeSceneHandles {
   const root = new THREE.Group();
   const clickProxies: THREE.Object3D[] = [];
@@ -584,135 +643,69 @@ export function buildOfficeArchitecture(
     }),
   };
 
-  // === FLOOR SLAB & ARCHITECTURAL PLINTH ===
+  // === FLOOR SLAB & ARCHITECTURAL PLINTH (Main Studio + North Wing Back Extension) ===
   const floorSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(OFFICE_DIMS.width, OFFICE_DIMS.floorThickness, OFFICE_DIMS.depth),
+    new THREE.BoxGeometry(24, OFFICE_DIMS.floorThickness, 27),
     mats.floorOak
   );
-  floorSlab.position.y = -OFFICE_DIMS.floorThickness / 2;
+  floorSlab.position.set(0, -OFFICE_DIMS.floorThickness / 2, -5.0);
   floorSlab.receiveShadow = true;
   root.add(floorSlab);
 
   const plinth = new THREE.Mesh(
-    new THREE.BoxGeometry(OFFICE_DIMS.width + 0.5, 0.3, OFFICE_DIMS.depth + 0.5),
+    new THREE.BoxGeometry(24.5, 0.3, 27.5),
     mats.concreteEdge
   );
-  plinth.position.y = -OFFICE_DIMS.floorThickness - 0.14;
+  plinth.position.set(0, -OFFICE_DIMS.floorThickness - 0.14, -5.0);
   plinth.receiveShadow = true;
   root.add(plinth);
 
-  // === BACK & LEFT ARCHITECTURAL WALLS WITH PANORAMIC DAYLIGHT WINDOWS ===
+  // === ARCHITECTURAL WALLS ===
   const wallH = OFFICE_DIMS.wallHeight;
-  const backZ = -OFFICE_DIMS.halfD;
   const leftX = -OFFICE_DIMS.halfW;
-
-  // Back wall lower apron + header + side piers (leaving window bays open)
-  const backApron = new THREE.Mesh(
-    new THREE.BoxGeometry(OFFICE_DIMS.width, 0.95, 0.28),
-    mats.plaster
-  );
-  backApron.position.set(0, 0.475, backZ);
-  backApron.receiveShadow = true;
-  root.add(backApron);
-
-  const backHeader = new THREE.Mesh(
-    new THREE.BoxGeometry(OFFICE_DIMS.width, 0.55, 0.28),
-    mats.plaster
-  );
-  backHeader.position.set(0, wallH - 0.275, backZ);
-  root.add(backHeader);
-
-  // Solid center section behind Kanban board so Kanban pops crisply
-  const kanbanBackWall = new THREE.Mesh(
-    new THREE.BoxGeometry(7.2, wallH, 0.28),
-    mats.plaster
-  );
-  kanbanBackWall.position.set(ZONE_POSITIONS.kanban.x, wallH / 2, backZ);
-  kanbanBackWall.receiveShadow = true;
-  root.add(kanbanBackWall);
-
-  // Back solid corner piers
-  [-10.9, 10.9].forEach((px) => {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(2.2, wallH, 0.28), mats.plaster);
-    pier.position.set(px, wallH / 2, backZ);
-    pier.receiveShadow = true;
-    root.add(pier);
-  });
-
-  // Back window glazing + exterior sky mural plane
-  const skyPlaneMat = new THREE.MeshBasicMaterial({ map: skyTex });
-  const skyPlaneBack = new THREE.Mesh(
-    new THREE.PlaneGeometry(OFFICE_DIMS.width + 8, wallH + 2.2),
-    skyPlaneMat
-  );
-  skyPlaneBack.position.set(0, wallH * 0.55, backZ - 1.35);
-  root.add(skyPlaneBack);
-
-  // Left & Right back window glass panes + aluminum mullions
-  [
-    { cx: -6.3, w: 7.0 },
-    { cx: 7.1, w: 5.4 },
-  ].forEach(({ cx, w }) => {
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, wallH - 1.5), mats.glass);
-    pane.position.set(cx, 0.95 + (wallH - 1.5) / 2, backZ);
-    pane.renderOrder = 2;
-    root.add(pane);
-
-    const mullionCount = Math.max(2, Math.floor(w / 2.2));
-    for (let m = 0; m <= mullionCount; m++) {
-      const mx = cx - w / 2 + (w / mullionCount) * m;
-      const mullion = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, wallH - 1.48, 0.14),
-        mats.darkMetal
-      );
-      mullion.position.set(mx, 0.95 + (wallH - 1.5) / 2, backZ);
-      root.add(mullion);
-    }
-    const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.08, 0.34), mats.concreteEdge);
-    sill.position.set(cx, 0.96, backZ + 0.02);
-    root.add(sill);
-  });
+  const rightX = OFFICE_DIMS.halfW;
 
   // Left wall (solid lower apron + panoramic glass windows)
   const leftApron = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 0.95, OFFICE_DIMS.depth),
+    new THREE.BoxGeometry(0.28, 0.95, 27),
     mats.plaster
   );
-  leftApron.position.set(leftX, 0.475, 0);
+  leftApron.position.set(leftX, 0.475, -5.0);
   leftApron.receiveShadow = true;
   root.add(leftApron);
 
   const leftHeader = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 0.55, OFFICE_DIMS.depth),
+    new THREE.BoxGeometry(0.28, 0.55, 27),
     mats.plaster
   );
-  leftHeader.position.set(leftX, wallH - 0.275, 0);
+  leftHeader.position.set(leftX, wallH - 0.275, -5.0);
   root.add(leftHeader);
 
-  [-7.5, 7.5].forEach((pz) => {
+  [-13.5, -4.5, 4.5].forEach((pz) => {
     const pier = new THREE.Mesh(new THREE.BoxGeometry(0.28, wallH, 2.0), mats.plaster);
     pier.position.set(leftX, wallH / 2, pz);
     root.add(pier);
   });
 
+  const skyPlaneMat = new THREE.MeshBasicMaterial({ map: skyTex });
   const leftSkyPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(OFFICE_DIMS.depth + 6, wallH + 2.2),
+    new THREE.PlaneGeometry(33, wallH + 2.2),
     skyPlaneMat
   );
   leftSkyPlane.rotation.y = Math.PI / 2;
-  leftSkyPlane.position.set(leftX - 1.35, wallH * 0.55, 0);
+  leftSkyPlane.position.set(leftX - 1.35, wallH * 0.55, -5.0);
   root.add(leftSkyPlane);
 
   const leftGlass = new THREE.Mesh(
-    new THREE.PlaneGeometry(OFFICE_DIMS.depth - 4.0, wallH - 1.5),
+    new THREE.PlaneGeometry(23, wallH - 1.5),
     mats.glass
   );
   leftGlass.rotation.y = Math.PI / 2;
-  leftGlass.position.set(leftX, 0.95 + (wallH - 1.5) / 2, 0);
+  leftGlass.position.set(leftX, 0.95 + (wallH - 1.5) / 2, -5.0);
   leftGlass.renderOrder = 2;
   root.add(leftGlass);
 
-  for (let z = -6.2; z <= 6.2; z += 3.1) {
+  for (let z = -14.0; z <= 4.0; z += 3.5) {
     const mul = new THREE.Mesh(
       new THREE.BoxGeometry(0.14, wallH - 1.48, 0.08),
       mats.darkMetal
@@ -721,13 +714,116 @@ export function buildOfficeArchitecture(
     root.add(mul);
   }
 
-  // Instanced acoustic slatted oak ceiling baffles along back edge (single draw call)
+  // Right wall (solid lower apron + panoramic glass windows)
+  const rightApron = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.95, 27),
+    mats.plaster
+  );
+  rightApron.position.set(rightX, 0.475, -5.0);
+  rightApron.receiveShadow = true;
+  root.add(rightApron);
+
+  const rightHeader = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.55, 27),
+    mats.plaster
+  );
+  rightHeader.position.set(rightX, wallH - 0.275, -5.0);
+  root.add(rightHeader);
+
+  [-13.5, -4.5, 4.5].forEach((pz) => {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.28, wallH, 2.0), mats.plaster);
+    pier.position.set(rightX, wallH / 2, pz);
+    root.add(pier);
+  });
+
+  const rightSkyPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(33, wallH + 2.2),
+    skyPlaneMat
+  );
+  rightSkyPlane.rotation.y = -Math.PI / 2;
+  rightSkyPlane.position.set(rightX + 1.35, wallH * 0.55, -5.0);
+  root.add(rightSkyPlane);
+
+  const rightGlass = new THREE.Mesh(
+    new THREE.PlaneGeometry(23, wallH - 1.5),
+    mats.glass
+  );
+  rightGlass.rotation.y = Math.PI / 2;
+  rightGlass.position.set(rightX, 0.95 + (wallH - 1.5) / 2, -5.0);
+  rightGlass.renderOrder = 2;
+  root.add(rightGlass);
+
+  for (let z = -14.0; z <= 4.0; z += 3.5) {
+    const mul = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, wallH - 1.48, 0.08),
+      mats.darkMetal
+    );
+    mul.position.set(rightX, 0.95 + (wallH - 1.5) / 2, z);
+    root.add(mul);
+  }
+
+  // Outer North Back Wall at z = -18.5 with window bays and solid display piers behind each room
+  const northZ = -18.5;
+  const northApron = new THREE.Mesh(
+    new THREE.BoxGeometry(24, 0.95, 0.28),
+    mats.plaster
+  );
+  northApron.position.set(0, 0.475, northZ);
+  northApron.receiveShadow = true;
+  root.add(northApron);
+
+  const northHeader = new THREE.Mesh(
+    new THREE.BoxGeometry(24, 0.55, 0.28),
+    mats.plaster
+  );
+  northHeader.position.set(0, wallH - 0.275, northZ);
+  root.add(northHeader);
+
+  // Solid display piers at x = -8.0, 0.0, 8.0 behind the 3 room wall displays
+  [-8.0, 0.0, 8.0].forEach((px) => {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(3.2, wallH, 0.28), mats.plaster);
+    pier.position.set(px, wallH / 2, northZ);
+    pier.receiveShadow = true;
+    root.add(pier);
+  });
+  [-11.5, 11.5].forEach((px) => {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(1.8, wallH, 0.28), mats.plaster);
+    pier.position.set(px, wallH / 2, northZ);
+    root.add(pier);
+  });
+
+  const skyPlaneNorth = new THREE.Mesh(
+    new THREE.PlaneGeometry(32, wallH + 2.2),
+    skyPlaneMat
+  );
+  skyPlaneNorth.position.set(0, wallH * 0.55, northZ - 1.35);
+  root.add(skyPlaneNorth);
+
+  [
+    { cx: -4.0, w: 7.2 },
+    { cx: 4.0, w: 7.2 },
+  ].forEach(({ cx, w }) => {
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, wallH - 1.5), mats.glass);
+    pane.position.set(cx, 0.95 + (wallH - 1.5) / 2, northZ);
+    pane.renderOrder = 2;
+    root.add(pane);
+
+    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.08, wallH - 1.48, 0.14), mats.darkMetal);
+    mullion.position.set(cx, 0.95 + (wallH - 1.5) / 2, northZ);
+    root.add(mullion);
+
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.08, 0.34), mats.concreteEdge);
+    sill.position.set(cx, 0.96, northZ + 0.02);
+    root.add(sill);
+  });
+
+  // Instanced acoustic slatted oak ceiling baffles along back extension (single draw call)
   const baffleGeo = new THREE.BoxGeometry(0.12, 0.28, 3.6);
-  const baffleCount = 11;
+  const baffleCount = 16;
   const baffleInst = new THREE.InstancedMesh(baffleGeo, mats.oak, baffleCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < baffleCount; i++) {
-    dummy.position.set(-10 + i * 2.0, wallH - 0.14, backZ + 1.8);
+    dummy.position.set(-10 + i * 2.0, wallH - 0.14, -13.5);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -739,8 +835,8 @@ export function buildOfficeArchitecture(
   root.add(baffleInst);
 
   // Subtle floor snap grid for Edit Layout mode
-  const editGrid = new THREE.GridHelper(OFFICE_DIMS.width - 1, 23, 0x0f766e, 0x94a3b8);
-  editGrid.position.y = 0.036;
+  const editGrid = new THREE.GridHelper(23, 33, 0x0f766e, 0x94a3b8);
+  editGrid.position.set(0, 0.036, -5.0);
   const gridMats = Array.isArray(editGrid.material) ? editGrid.material : [editGrid.material];
   gridMats.forEach((m) => {
     m.transparent = true;
@@ -750,19 +846,12 @@ export function buildOfficeArchitecture(
   root.add(editGrid);
 
   // Baseboard trim
-  const backBase = new THREE.Mesh(
-    new THREE.BoxGeometry(OFFICE_DIMS.width, 0.12, 0.05),
+  const northBase = new THREE.Mesh(
+    new THREE.BoxGeometry(24, 0.12, 0.05),
     mats.darkMetal
   );
-  backBase.position.set(0, 0.06, backZ + 0.16);
-  root.add(backBase);
-
-  const leftBase = new THREE.Mesh(
-    new THREE.BoxGeometry(0.05, 0.12, OFFICE_DIMS.depth),
-    mats.darkMetal
-  );
-  leftBase.position.set(leftX + 0.16, 0.06, 0);
-  root.add(leftBase);
+  northBase.position.set(0, 0.06, northZ + 0.16);
+  root.add(northBase);
 
   // Subtle floor zone rugs (offset >= 0.02 Y with polygonOffset to avoid Z-fighting)
   const standupRugMat = new THREE.MeshStandardMaterial({
@@ -1017,16 +1106,64 @@ export function buildOfficeArchitecture(
   aSign.position.set(0.15, 0.56, 0.45);
   approvalGroup.add(aSign);
 
-  // Ledger screen on counter
-  const ledger = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.34, 0.03), mats.plasticDark);
-  ledger.position.set(0.75, 1.2, -0.1);
-  ledger.rotation.y = -0.22;
-  approvalGroup.add(ledger);
+  // High-resolution interactive Widescreen Approvals & Governance Console
+  let approvalsScreenTex = createApprovalsScreenTexture(0, false, "", "", "", anisotropy);
+  trackTexture(approvalsScreenTex);
+  const approvalsScreenMat = new THREE.MeshStandardMaterial({
+    map: approvalsScreenTex,
+    roughness: 0.22,
+    metalness: 0.05,
+    emissive: 0x0f172a,
+    emissiveMap: approvalsScreenTex,
+    emissiveIntensity: 0.52,
+  });
+
+  const screenMountBase = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.32), mats.darkMetal);
+  screenMountBase.position.set(0.65, 1.02, 0.05);
+  approvalGroup.add(screenMountBase);
+  [-0.38, 0.38].forEach((px) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.038, 0.56, 12), mats.brushedAlum);
+    post.position.set(0.65 + px, 1.28, 0.05);
+    approvalGroup.add(post);
+  });
+
+  // Large curved-feel widescreen Governance & Approvals Display
+  const screenBack = new THREE.Mesh(new THREE.BoxGeometry(1.88, 1.18, 0.06), mats.darkMetal);
+  screenBack.position.set(0.65, 1.74, 0.02);
+  screenBack.rotation.y = -0.22;
+  screenBack.rotation.x = -0.06;
+  screenBack.castShadow = true;
+  approvalGroup.add(screenBack);
+
+  const screenBezel = new THREE.Mesh(new THREE.BoxGeometry(1.84, 1.14, 0.065), mats.plasticDark);
+  screenBezel.position.set(0.65, 1.74, 0.02);
+  screenBezel.rotation.y = -0.22;
+  screenBezel.rotation.x = -0.06;
+  approvalGroup.add(screenBezel);
+
+  const screenFace = new THREE.Mesh(new THREE.PlaneGeometry(1.80, 1.10), approvalsScreenMat);
+  screenFace.position.set(0.65, 1.74, 0.054);
+  screenFace.rotation.y = -0.22;
+  screenFace.rotation.x = -0.06;
+  approvalGroup.add(screenFace);
+
+  // Overhead ambient LED indicator light on the screen
+  const screenLedMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.8,
+    roughness: 0.2,
+  });
+  const screenLed = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.025, 0.03), screenLedMat);
+  screenLed.position.set(0.65, 2.34, 0.02);
+  screenLed.rotation.y = -0.22;
+  screenLed.rotation.x = -0.06;
+  approvalGroup.add(screenLed);
 
   addProxyBox(
     approvalGroup,
-    [3.4, 1.7, 1.4],
-    [0, 0.85, 0],
+    [3.6, 2.5, 1.8],
+    [0.3, 1.3, 0],
     { kind: "approvals" },
     clickProxies
   );
@@ -1290,6 +1427,591 @@ export function buildOfficeArchitecture(
     metalness: 0.02,
   });
 
+  // === EAST WING GLASS PARTITIONS & 3 DEDICATED ROOMS ===
+  const wingDividerX = 12.6;
+  const partH = 3.15;
+
+  // Helper to build a framed glass partition segment along Z or X
+  const addGlassPartitionZ = (x: number, zMin: number, zMax: number) => {
+    const len = zMax - zMin;
+    const cz = (zMin + zMax) / 2;
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(len, partH - 0.18), mats.glass);
+    pane.rotation.y = Math.PI / 2;
+    pane.position.set(x, partH / 2, cz);
+    pane.renderOrder = 3;
+    root.add(pane);
+
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, len + 0.06), mats.darkMetal);
+    topRail.position.set(x, partH, cz);
+    root.add(topRail);
+
+    const botRail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, len + 0.06), mats.darkMetal);
+    botRail.position.set(x, 0.04, cz);
+    root.add(botRail);
+
+    [zMin, zMax].forEach((zp) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, partH + 0.04, 0.11), mats.darkMetal);
+      post.position.set(x, partH / 2, zp);
+      post.castShadow = true;
+      root.add(post);
+    });
+  };
+
+  const addGlassPartitionX = (z: number, xMin: number, xMax: number) => {
+    const len = xMax - xMin;
+    const cx = (xMin + xMax) / 2;
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(len, partH - 0.18), mats.glass);
+    pane.position.set(cx, partH / 2, z);
+    pane.renderOrder = 3;
+    root.add(pane);
+
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(len + 0.06, 0.09, 0.1), mats.darkMetal);
+    topRail.position.set(cx, partH, z);
+    root.add(topRail);
+
+    const botRail = new THREE.Mesh(new THREE.BoxGeometry(len + 0.06, 0.08, 0.1), mats.darkMetal);
+    botRail.position.set(cx, 0.04, z);
+    root.add(botRail);
+
+    for (let px = xMin; px <= xMax + 0.05; px += len / 2) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, partH + 0.04, 0.11), mats.darkMetal);
+      post.position.set(px, partH / 2, z);
+      root.add(post);
+    }
+  };
+
+  // North partition wall segments leaving three wide 2.2m open doorways along z = -8.5:
+  //   Deep Research: x -6.7 .. -4.5  |  Brainstorming: x -1.1 .. +1.1  |  Development: x +4.5 .. +6.7
+  const northPartZ = -8.5;
+  addGlassPartitionX(northPartZ, -11.85, -6.7);
+  addGlassPartitionX(northPartZ, -4.5, -1.1);
+  addGlassPartitionX(northPartZ, 1.1, 4.5);
+  addGlassPartitionX(northPartZ, 6.7, 11.85);
+
+  // Z-running glass room dividers separating the 3 rooms (from z = -18.35 to -8.65)
+  addGlassPartitionZ(-4.0, -18.35, -8.65);
+  addGlassPartitionZ(4.0, -18.35, -8.65);
+
+  // Doorway transom headers with room-colored accent strips + crisp nameplates facing main office (+Z)
+  const roomDoorHeaders = [
+    { x: -5.6, title: "Research Room", sub: "Evidence & citations", color: "#0f766e", hex: 0x0f766e },
+    { x: 0.0, title: "Brainstorming Lounge", sub: "Ideation & architecture", color: "#4f46e5", hex: 0x4f46e5 },
+    { x: 5.6, title: "Development Office", sub: "Build, test & ship", color: "#2563eb", hex: 0x2563eb },
+  ];
+  roomDoorHeaders.forEach((rh) => {
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.14, 0.12), mats.darkMetal);
+    lintel.position.set(rh.x, partH, northPartZ);
+    root.add(lintel);
+
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: rh.hex,
+      emissive: rh.hex,
+      emissiveIntensity: 0.25,
+      roughness: 0.35,
+      metalness: 0.15,
+    });
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.06, 0.15), accentMat);
+    strip.position.set(rh.x, partH - 0.09, northPartZ);
+    root.add(strip);
+
+    const signTex = createNameplateTexture(rh.title, rh.sub, rh.color, anisotropy);
+    trackTexture(signTex);
+    const plaque = new THREE.Mesh(
+      new THREE.BoxGeometry(1.56, 0.44, 0.06),
+      mats.darkMetal
+    );
+    plaque.position.set(rh.x, partH + 0.27, northPartZ);
+    root.add(plaque);
+
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 0.39),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.42 })
+    );
+    face.position.set(rh.x, partH + 0.27, northPartZ + 0.036);
+    root.add(face);
+  });
+
+  // Reusable composite swivel chair for East Wing rooms
+  const buildRoomChair = (x: number, z: number, rotY: number): THREE.Group => {
+    const cg = new THREE.Group();
+    cg.position.set(x, 0, z);
+    cg.rotation.y = rotY;
+    for (let s = 0; s < 5; s++) {
+      const a = (s / 5) * Math.PI * 2;
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.26), mats.darkMetal);
+      spoke.position.set(Math.sin(a) * 0.13, 0.055, Math.cos(a) * 0.13);
+      spoke.rotation.y = a;
+      cg.add(spoke);
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.022, 8), mats.plasticDark);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(Math.sin(a) * 0.24, 0.025, Math.cos(a) * 0.24);
+      cg.add(wheel);
+    }
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.36, 10), mats.brushedAlum);
+    stem.position.y = 0.23;
+    cg.add(stem);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.07, 0.46), mats.chairFabric);
+    seat.position.y = 0.44;
+    seat.castShadow = true;
+    cg.add(seat);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.05), mats.chairFabric);
+    back.position.set(0, 0.74, 0.22);
+    back.rotation.x = -0.08;
+    back.castShadow = true;
+    cg.add(back);
+    return cg;
+  };
+
+  // --- ROOM 1: DEEP RESEARCH LAB (North-East, center 17.3, -5.65, teal #0f766e) ---
+  const researchGroup = new THREE.Group();
+  researchGroup.position.set(ZONE_POSITIONS.research.x, 0, ZONE_POSITIONS.research.z);
+  root.add(researchGroup);
+
+  const researchRugMat = new THREE.MeshStandardMaterial({
+    color: 0xd9ece9,
+    roughness: 0.94,
+    metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const researchRug = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.025, 3.8), researchRugMat);
+  researchRug.position.set(0, 0.02, 0);
+  researchRug.receiveShadow = true;
+  researchGroup.add(researchRug);
+
+  const rShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.8), mats.shadowMat);
+  rShadow.rotation.x = -Math.PI / 2;
+  rShadow.position.set(0, 0.036, 0);
+  researchGroup.add(rShadow);
+
+  // Composite oak + steel research table
+  const rTop = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.065, 1.22), mats.oak);
+  rTop.position.set(0, 0.76, 0);
+  rTop.castShadow = true;
+  rTop.receiveShadow = true;
+  researchGroup.add(rTop);
+  [[-1.14, -0.48], [-1.14, 0.48], [1.14, -0.48], [1.14, 0.48]].forEach(([lx, lz]) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.73, 0.065), mats.darkMetal);
+    leg.position.set(lx, 0.365, lz);
+    leg.castShadow = true;
+    researchGroup.add(leg);
+  });
+  const rBeam = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.05, 0.05), mats.darkMetal);
+  rBeam.position.set(0, 0.14, 0);
+  researchGroup.add(rBeam);
+
+  // Dual study monitors + stacked research binders + architect lamp
+  const rMonTexL = createMonitorTexture(0, "#0f766e", anisotropy);
+  const rMonTexR = createMonitorTexture(2, "#0284c7", anisotropy);
+  trackTexture(rMonTexL);
+  trackTexture(rMonTexR);
+  [
+    { x: -0.58, tex: rMonTexL, rotY: 0.16 },
+    { x: 0.18, tex: rMonTexR, rotY: -0.1 },
+  ].forEach((m) => {
+    const mg = new THREE.Group();
+    mg.position.set(m.x, 1.07, -0.18);
+    mg.rotation.y = m.rotY;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.36, 0.03), mats.plasticDark);
+    body.castShadow = true;
+    mg.add(body);
+    const panel = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.52, 0.32),
+      new THREE.MeshStandardMaterial({ map: m.tex, emissiveMap: m.tex, emissive: 0x0f172a, emissiveIntensity: 0.42, roughness: 0.24 })
+    );
+    panel.position.z = 0.017;
+    mg.add(panel);
+    researchGroup.add(mg);
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.12), mats.brushedAlum);
+    stand.position.set(m.x, 0.87, -0.2);
+    researchGroup.add(stand);
+  });
+  // Stacked binders
+  const binderColors = [0x0f766e, 0x334155, 0x0284c7];
+  binderColors.forEach((hex, idx) => {
+    const bMat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.62, metalness: 0.02 });
+    const binder = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.24), bMat);
+    binder.position.set(0.88, 0.82 + idx * 0.058, 0.14);
+    binder.rotation.y = (idx - 1) * 0.12;
+    binder.castShadow = true;
+    researchGroup.add(binder);
+  });
+  // Architect lamp on left corner
+  const rLampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.025, 14), mats.darkMetal);
+  rLampBase.position.set(-1.08, 0.805, 0.22);
+  researchGroup.add(rLampBase);
+  const rLampArm = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.44, 8), mats.darkMetal);
+  rLampArm.position.set(-1.04, 1.01, 0.2);
+  rLampArm.rotation.z = -0.22;
+  researchGroup.add(rLampArm);
+  const rLampHead = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.11, 14), mats.lampGlow);
+  rLampHead.position.set(-0.92, 1.21, 0.18);
+  rLampHead.rotation.z = -0.45;
+  researchGroup.add(rLampHead);
+
+  // 2 swivel chairs
+  researchGroup.add(buildRoomChair(-0.62, 0.92, 0.12));
+  researchGroup.add(buildRoomChair(0.62, 0.92, -0.18));
+
+  // Low oak bookshelf pier on north wall with varied-height muted hardcover books
+  const shelfGroup = new THREE.Group();
+  shelfGroup.position.set(0, 0, -2.52);
+  const shelfBody = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.92, 0.44), mats.walnut);
+  shelfBody.position.y = 0.46;
+  shelfBody.castShadow = true;
+  shelfBody.receiveShadow = true;
+  shelfGroup.add(shelfBody);
+  const shelfTop = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.05, 0.48), mats.oak);
+  shelfTop.position.y = 0.945;
+  shelfGroup.add(shelfTop);
+  const bookPalette = [0x0f766e, 0x334155, 0x475569, 0x1e3a8a, 0x64748b, 0x94a3b8];
+  for (let b = 0; b < 14; b++) {
+    const bh = 0.22 + (b % 4) * 0.035;
+    const book = new THREE.Mesh(
+      new THREE.BoxGeometry(0.065, bh, 0.2),
+      new THREE.MeshStandardMaterial({ color: bookPalette[b % bookPalette.length], roughness: 0.78 })
+    );
+    book.position.set(-1.15 + b * 0.085, 0.97 + bh / 2, 0);
+    book.castShadow = true;
+    shelfGroup.add(book);
+  }
+  researchGroup.add(shelfGroup);
+
+  // Framed Citation & Evidence Display on east wall facing -X
+  const rFrame = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.02, 3.26), mats.darkMetal);
+  rFrame.position.set(4.52, 2.15, 0);
+  rFrame.castShadow = true;
+  researchGroup.add(rFrame);
+  let researchBoardTex = createResearchBoardTexture(0, anisotropy);
+  const researchScreenMat = new THREE.MeshStandardMaterial({
+    map: researchBoardTex,
+    roughness: 0.34,
+    metalness: 0.04,
+    emissive: 0x0f172a,
+    emissiveMap: researchBoardTex,
+    emissiveIntensity: 0.28,
+  });
+  const rBoardFace = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 1.86), researchScreenMat);
+  rBoardFace.rotation.y = -Math.PI / 2;
+  rBoardFace.position.set(4.468, 2.15, 0);
+  researchGroup.add(rBoardFace);
+
+  addProxyBox(
+    researchGroup,
+    [8.2, 2.8, 4.9],
+    [0.2, 1.4, 0],
+    { kind: "research" },
+    clickProxies
+  );
+
+  // --- ROOM 2: BRAINSTORMING STUDIO (Mid-East, center 17.3, 0.0, indigo #4f46e5) ---
+  const brainstormGroup = new THREE.Group();
+  brainstormGroup.position.set(ZONE_POSITIONS.brainstorm.x, 0, ZONE_POSITIONS.brainstorm.z);
+  root.add(brainstormGroup);
+
+  const bsRugMat = new THREE.MeshStandardMaterial({
+    color: 0xe3e4f4,
+    roughness: 0.94,
+    metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const bsRug = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.025, 3.8), bsRugMat);
+  bsRug.position.set(0, 0.02, 0);
+  bsRug.receiveShadow = true;
+  brainstormGroup.add(bsRug);
+
+  const bsShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.7), mats.shadowMat);
+  bsShadow.rotation.x = -Math.PI / 2;
+  bsShadow.position.set(0, 0.036, 0);
+  brainstormGroup.add(bsShadow);
+
+  // Beveled oak low coffee table with steel hairpin legs
+  const ctShape = new THREE.Shape();
+  ctShape.absarc(-0.55, 0, 0.48, Math.PI / 2, (Math.PI * 3) / 2, false);
+  ctShape.lineTo(0.55, -0.48);
+  ctShape.absarc(0.55, 0, 0.48, -Math.PI / 2, Math.PI / 2, false);
+  ctShape.lineTo(-0.55, 0.48);
+  const ctGeo = new THREE.ExtrudeGeometry(ctShape, {
+    depth: 0.06,
+    bevelEnabled: true,
+    bevelThickness: 0.015,
+    bevelSize: 0.016,
+    bevelSegments: 2,
+  });
+  ctGeo.rotateX(Math.PI / 2);
+  const ctTop = new THREE.Mesh(ctGeo, mats.oak);
+  ctTop.position.set(0, 0.52, 0);
+  ctTop.castShadow = true;
+  ctTop.receiveShadow = true;
+  brainstormGroup.add(ctTop);
+  [[-0.78, -0.32], [-0.78, 0.32], [0.78, -0.32], [0.78, 0.32]].forEach(([lx, lz]) => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.018, 0.48, 8), mats.darkMetal);
+    leg.position.set(lx, 0.24, lz);
+    leg.rotation.z = lx < 0 ? 0.14 : -0.14;
+    leg.castShadow = true;
+    brainstormGroup.add(leg);
+  });
+
+  // Sketch pads + sticky note stack + mugs on coffee table
+  const sketchPad = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.018, 0.34),
+    mats.ceramic
+  );
+  sketchPad.position.set(-0.28, 0.54, 0.04);
+  sketchPad.rotation.y = 0.18;
+  brainstormGroup.add(sketchPad);
+  const stickyStack = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.032, 0.14),
+    new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.72 })
+  );
+  stickyStack.position.set(0.32, 0.548, -0.08);
+  stickyStack.rotation.y = -0.25;
+  brainstormGroup.add(stickyStack);
+  const marker = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.01, 0.01, 0.16, 8),
+    new THREE.MeshStandardMaterial({ color: 0x4f46e5, roughness: 0.4 })
+  );
+  marker.rotation.z = Math.PI / 2;
+  marker.position.set(0.12, 0.538, 0.18);
+  brainstormGroup.add(marker);
+
+  // 2 composite upholstered studio lounge chairs with armrests & accent cushions
+  const loungeFabricMat = new THREE.MeshStandardMaterial({
+    color: 0x4338ca,
+    roughness: 0.88,
+    metalness: 0.0,
+  });
+  const cushionAccentMat = new THREE.MeshStandardMaterial({
+    color: 0xe0e7ff,
+    roughness: 0.86,
+    metalness: 0.0,
+  });
+  const buildLoungeChair = (cx: number, cz: number, rotY: number) => {
+    const lg = new THREE.Group();
+    lg.position.set(cx, 0, cz);
+    lg.rotation.y = rotY;
+    [[-0.32, -0.28], [-0.32, 0.28], [0.32, -0.28], [0.32, 0.28]].forEach(([lx, lz]) => {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.018, 0.26, 8), mats.walnut);
+      leg.position.set(lx, 0.13, lz);
+      leg.castShadow = true;
+      lg.add(leg);
+    });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.18, 0.68), loungeFabricMat);
+    base.position.y = 0.34;
+    base.castShadow = true;
+    lg.add(base);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.48, 0.16), loungeFabricMat);
+    back.position.set(0, 0.64, 0.26);
+    back.rotation.x = -0.14;
+    back.castShadow = true;
+    lg.add(back);
+    [-0.36, 0.36].forEach((ax) => {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, 0.64), loungeFabricMat);
+      arm.position.set(ax, 0.49, 0);
+      arm.castShadow = true;
+      lg.add(arm);
+    });
+    const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.1), cushionAccentMat);
+    pillow.position.set(0, 0.56, 0.14);
+    pillow.rotation.x = -0.24;
+    lg.add(pillow);
+    return lg;
+  };
+  brainstormGroup.add(buildLoungeChair(-1.45, 1.52, -0.35));
+  brainstormGroup.add(buildLoungeChair(1.45, 1.52, 0.35));
+
+  // Rolling flip-chart easel in north-east corner
+  const flipGroup = new THREE.Group();
+  flipGroup.position.set(3.0, 0, -1.72);
+  flipGroup.rotation.y = -Math.PI * 0.72;
+  const flipBase = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.05, 0.48), mats.darkMetal);
+  flipBase.position.y = 0.04;
+  flipGroup.add(flipBase);
+  [-0.4, 0.4].forEach((px) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.78, 0.05), mats.darkMetal);
+    leg.position.set(px, 0.92, 0);
+    leg.castShadow = true;
+    flipGroup.add(leg);
+  });
+  const flipBoard = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.15, 0.045), mats.ceramic);
+  flipBoard.position.set(0, 1.38, 0.03);
+  flipBoard.castShadow = true;
+  flipGroup.add(flipBoard);
+  const flipHeader = new THREE.Mesh(
+    new THREE.BoxGeometry(0.88, 0.12, 0.05),
+    new THREE.MeshStandardMaterial({ color: 0x4f46e5, roughness: 0.48 })
+  );
+  flipHeader.position.set(0, 1.88, 0.035);
+  flipGroup.add(flipHeader);
+  brainstormGroup.add(flipGroup);
+
+  // Large framed Idea Whiteboard on east wall facing -X
+  const bsFrame = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.02, 3.26), mats.darkMetal);
+  bsFrame.position.set(4.52, 2.15, 0);
+  bsFrame.castShadow = true;
+  brainstormGroup.add(bsFrame);
+  const brainstormBoardTex = createBrainstormBoardTexture(anisotropy);
+  trackTexture(brainstormBoardTex);
+  const brainstormScreenMat = new THREE.MeshStandardMaterial({
+    map: brainstormBoardTex,
+    roughness: 0.36,
+    metalness: 0.03,
+    emissive: 0x1e1b4b,
+    emissiveMap: brainstormBoardTex,
+    emissiveIntensity: 0.16,
+  });
+  const bsFace = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 1.86), brainstormScreenMat);
+  bsFace.rotation.y = -Math.PI / 2;
+  bsFace.position.set(4.468, 2.15, 0);
+  brainstormGroup.add(bsFace);
+
+  addProxyBox(
+    brainstormGroup,
+    [8.2, 2.8, 4.9],
+    [0.2, 1.4, 0],
+    { kind: "brainstorm" },
+    clickProxies
+  );
+
+  // --- ROOM 3: DEVELOPMENT WORKSHOP (South-East, center 17.3, +5.65, blue #2563eb) ---
+  const devGroup = new THREE.Group();
+  devGroup.position.set(ZONE_POSITIONS.development.x, 0, ZONE_POSITIONS.development.z);
+  root.add(devGroup);
+
+  const devRugMat = new THREE.MeshStandardMaterial({
+    color: 0xdbe5f4,
+    roughness: 0.94,
+    metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const devRug = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.025, 3.8), devRugMat);
+  devRug.position.set(0, 0.02, 0);
+  devRug.receiveShadow = true;
+  devGroup.add(devRug);
+
+  const dShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.75), mats.shadowMat);
+  dShadow.rotation.x = -Math.PI / 2;
+  dShadow.position.set(0, 0.036, 0);
+  devGroup.add(dShadow);
+
+  // Engineering workstation pod
+  const dTop = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.065, 1.15), mats.walnut);
+  dTop.position.set(0, 0.76, 0);
+  dTop.castShadow = true;
+  dTop.receiveShadow = true;
+  devGroup.add(dTop);
+  [[-1.16, -0.46], [-1.16, 0.46], [1.16, -0.46], [1.16, 0.46]].forEach(([lx, lz]) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.73, 0.065), mats.darkMetal);
+    leg.position.set(lx, 0.365, lz);
+    leg.castShadow = true;
+    devGroup.add(leg);
+  });
+
+  // Twin curved-feel ultrawide engineering monitors + mechanical keyboards
+  const dMonTexL = createMonitorTexture(1, "#2563eb", anisotropy);
+  const dMonTexR = createMonitorTexture(2, "#0ea5e9", anisotropy);
+  trackTexture(dMonTexL);
+  trackTexture(dMonTexR);
+  [
+    { x: -0.62, tex: dMonTexL, rotY: 0.14 },
+    { x: 0.62, tex: dMonTexR, rotY: -0.14 },
+  ].forEach((m) => {
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.28, 10), mats.brushedAlum);
+    stand.position.set(m.x, 0.9, -0.22);
+    devGroup.add(stand);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.4, 0.035), mats.plasticDark);
+    body.position.set(m.x, 1.12, -0.16);
+    body.rotation.y = m.rotY;
+    body.castShadow = true;
+    devGroup.add(body);
+    const panel = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.86, 0.35),
+      new THREE.MeshStandardMaterial({ map: m.tex, emissiveMap: m.tex, emissive: 0x0f172a, emissiveIntensity: 0.5, roughness: 0.22 })
+    );
+    panel.position.set(m.x, 1.12, -0.14);
+    panel.rotation.y = m.rotY;
+    devGroup.add(panel);
+    const kb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.14), mats.brushedAlum);
+    kb.position.set(m.x, 0.805, 0.2);
+    devGroup.add(kb);
+  });
+
+  // Vertical LED build server tower on left side of desk
+  const buildTower = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.58, 0.48), mats.darkMetal);
+  buildTower.position.set(-1.12, 0.3, -0.22);
+  buildTower.castShadow = true;
+  devGroup.add(buildTower);
+  const towerLedMat = new THREE.MeshStandardMaterial({
+    color: 0x3b82f6,
+    emissive: 0x3b82f6,
+    emissiveIntensity: 0.85,
+    roughness: 0.2,
+  });
+  const towerStrip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.02), towerLedMat);
+  towerStrip.position.set(-0.98, 0.3, 0.025);
+  devGroup.add(towerStrip);
+
+  devGroup.add(buildRoomChair(-0.62, 0.9, 0.1));
+  devGroup.add(buildRoomChair(0.62, 0.9, -0.12));
+
+  // Hardware / Device Prototype Bench against south-east wall
+  const benchGroup = new THREE.Group();
+  benchGroup.position.set(2.45, 0, 2.02);
+  const benchTop = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.72), mats.oak);
+  benchTop.position.set(0, 0.82, 0);
+  benchTop.castShadow = true;
+  benchGroup.add(benchTop);
+  const benchBody = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.78, 0.62), mats.ceramic);
+  benchBody.position.set(0, 0.39, 0);
+  benchBody.castShadow = true;
+  benchGroup.add(benchBody);
+  // Tablet & phone test stands
+  [-0.55, 0, 0.48].forEach((tx, idx) => {
+    const devH = idx === 0 ? 0.32 : idx === 1 ? 0.24 : 0.18;
+    const devW = idx === 0 ? 0.44 : idx === 1 ? 0.3 : 0.11;
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.12), mats.brushedAlum);
+    stand.position.set(tx, 0.88, 0);
+    benchGroup.add(stand);
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(devW, devH, 0.022), mats.plasticDark);
+    screen.position.set(tx, 0.88 + devH / 2, 0.02);
+    screen.rotation.x = -0.22;
+    screen.castShadow = true;
+    benchGroup.add(screen);
+  });
+  devGroup.add(benchGroup);
+
+  // Wall-mounted CI Pipeline Display on east wall facing -X
+  const dFrame = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.02, 3.26), mats.darkMetal);
+  dFrame.position.set(4.52, 2.15, 0);
+  dFrame.castShadow = true;
+  devGroup.add(dFrame);
+  let devBoardTex = createDevPipelineTexture(0, 0, anisotropy);
+  const devScreenMat = new THREE.MeshStandardMaterial({
+    map: devBoardTex,
+    roughness: 0.28,
+    metalness: 0.05,
+    emissive: 0x0f172a,
+    emissiveMap: devBoardTex,
+    emissiveIntensity: 0.45,
+  });
+  const dFace = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 1.86), devScreenMat);
+  dFace.rotation.y = -Math.PI / 2;
+  dFace.position.set(4.468, 2.15, 0);
+  devGroup.add(dFace);
+
+  addProxyBox(
+    devGroup,
+    [8.2, 2.8, 4.9],
+    [0.2, 1.4, 0],
+    { kind: "development" },
+    clickProxies
+  );
+
   // === ARCHITECTURAL POTTED PLANTS ===
   [
     { x: -10.8, z: -7.2, s: 1.2 },
@@ -1297,11 +2019,102 @@ export function buildOfficeArchitecture(
     { x: -10.8, z: 6.4, s: 1.15 },
     { x: 10.8, z: 6.9, s: 1.1 },
     { x: 7.4, z: -7.2, s: 0.95 },
+    { x: 13.7, z: -7.35, s: 0.98 },
+    { x: 13.7, z: 1.85, s: 0.96 },
+    { x: 13.7, z: 7.4, s: 1.0 },
   ].forEach((p) => {
     const planter = buildPlanter(p.s, mats);
     planter.position.set(p.x, 0, p.z);
     root.add(planter);
   });
+
+  // === DYNAMIC TEAM ROOMS & SECOND STORY BUILDING ===
+  if (teams && teams.length > 0) {
+    teams.forEach((team, idx) => {
+      const isFloor2 = idx >= 3;
+      const roomIdx = idx % 3;
+      const rx = roomIdx === 0 ? -8.0 : roomIdx === 1 ? 0.0 : 8.0;
+      const rz = isFloor2 ? (roomIdx === 0 ? -13.5 : roomIdx === 1 ? -13.5 : -13.5) : (roomIdx === 0 ? 12.0 : roomIdx === 1 ? 12.0 : 12.0);
+      const groupY = isFloor2 ? 4.9 : 0;
+      
+      const teamGroup = new THREE.Group();
+      teamGroup.position.set(rx, groupY, rz);
+      root.add(teamGroup);
+
+      const memberCount = Math.max(3, team.members?.length || 3);
+      const teamRugMat = new THREE.MeshStandardMaterial({
+        color: 0x1e3a8a,
+        roughness: 0.82,
+        metalness: 0.05,
+      });
+      const teamRug = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.02, 5.2), teamRugMat);
+      teamRug.position.set(0, 0.015, 0);
+      teamGroup.add(teamRug);
+
+      const teamSignTex = createNameplateTexture(`${team.emoji || "🚀"} ${team.name}`, `${memberCount} members • ${team.taskFocus || "Active team"}`, "#2563eb", anisotropy);
+      trackTexture(teamSignTex);
+      const teamSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.4, 0.52),
+        new THREE.MeshStandardMaterial({ map: teamSignTex, roughness: 0.4 })
+      );
+      teamSign.position.set(0, 2.7, -2.6);
+      teamGroup.add(teamSign);
+
+      for (let m = 0; m < memberCount; m++) {
+        const col = m % 3;
+        const row = Math.floor(m / 3);
+        const wx = (col - 1) * 2.2;
+        const wz = (row - 0.5) * 1.8;
+        
+        const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.05, 0.8), mats.oak);
+        deskTop.position.set(wx, 0.75, wz);
+        deskTop.castShadow = true;
+        teamGroup.add(deskTop);
+
+        [-0.7, 0.7].forEach((dx) => {
+          [-0.35, 0.35].forEach((dz) => {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.72, 0.05), mats.darkMetal);
+            leg.position.set(wx + dx, 0.36, wz + dz);
+            teamGroup.add(leg);
+          });
+        });
+
+        const mon = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.04), mats.plasticDark);
+        mon.position.set(wx, 1.05, wz - 0.2);
+        teamGroup.add(mon);
+
+        const chair = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), mats.chairFabric);
+        chair.position.set(wx, 0.45, wz + 0.6);
+        teamGroup.add(chair);
+      }
+    });
+
+    if (teams.length > 3) {
+      const floor2Slab = new THREE.Mesh(
+        new THREE.BoxGeometry(OFFICE_DIMS.width, 0.24, OFFICE_DIMS.depth),
+        mats.floorOak
+      );
+      floor2Slab.position.set(0, 4.9, 0);
+      floor2Slab.receiveShadow = true;
+      root.add(floor2Slab);
+
+      const floor2Ceiling = new THREE.Mesh(
+        new THREE.BoxGeometry(OFFICE_DIMS.width, 0.24, OFFICE_DIMS.depth),
+        mats.plaster
+      );
+      floor2Ceiling.position.set(0, 9.8, 0);
+      root.add(floor2Ceiling);
+
+      const wallFront = new THREE.Mesh(new THREE.PlaneGeometry(OFFICE_DIMS.width, 4.9), mats.glass);
+      wallFront.position.set(0, 7.35, OFFICE_DIMS.halfD);
+      root.add(wallFront);
+
+      const wallBack = new THREE.Mesh(new THREE.PlaneGeometry(OFFICE_DIMS.width, 4.9), mats.glass);
+      wallBack.rotation.y = Math.PI;
+      wallBack.position.set(0, 7.35, -OFFICE_DIMS.halfD);
+      root.add(wallBack);
+    }
+  }
 
   // === FADING HANDOFF ARCS ===
   const arcsGroup = new THREE.Group();
@@ -1429,6 +2242,24 @@ export function buildOfficeArchitecture(
     standupScreenTex = tex;
   };
 
+  const updateResearchBoard = (brainCount: number) => {
+    const nextTex = createResearchBoardTexture(brainCount, anisotropy);
+    researchScreenMat.map = nextTex;
+    researchScreenMat.emissiveMap = nextTex;
+    researchScreenMat.needsUpdate = true;
+    researchBoardTex.dispose();
+    researchBoardTex = nextTex;
+  };
+
+  const updateDevBoard = (runningCount: number, queuedCount: number) => {
+    const nextTex = createDevPipelineTexture(runningCount, queuedCount, anisotropy);
+    devScreenMat.map = nextTex;
+    devScreenMat.emissiveMap = nextTex;
+    devScreenMat.needsUpdate = true;
+    devBoardTex.dispose();
+    devBoardTex = nextTex;
+  };
+
   const updateMcpStatus = (healthy: boolean, activeConcurrent: number) => {
     mcpLeds.forEach((mat, idx) => {
       if (!healthy) {
@@ -1447,11 +2278,35 @@ export function buildOfficeArchitecture(
     });
   };
 
-  const updateApprovalsBadge = (pendingCount: number) => {
-    const hex = pendingCount > 0 ? 0xf59e0b : 0x10b981;
+  const updateApprovalsBadge = (
+    pendingCount: number,
+    autoApprove = false,
+    activeSummary = "",
+    activeBot = "",
+    activeTool = ""
+  ) => {
+    const hex = autoApprove ? 0x10b981 : pendingCount > 0 ? 0xf59e0b : 0x10b981;
     approvalLampMat.color.setHex(hex);
     approvalLampMat.emissive.setHex(hex);
-    approvalLampMat.emissiveIntensity = pendingCount > 0 ? 0.95 : 0.4;
+    approvalLampMat.emissiveIntensity = pendingCount > 0 ? 0.95 : 0.45;
+    screenLedMat.color.setHex(hex);
+    screenLedMat.emissive.setHex(hex);
+    screenLedMat.emissiveIntensity = autoApprove ? 0.95 : pendingCount > 0 ? 1.1 : 0.45;
+
+    const oldTex = approvalsScreenMat.map;
+    const newTex = createApprovalsScreenTexture(
+      pendingCount,
+      autoApprove,
+      activeBot,
+      activeTool,
+      activeSummary,
+      anisotropy
+    );
+    trackTexture(newTex);
+    approvalsScreenMat.map = newTex;
+    approvalsScreenMat.emissiveMap = newTex;
+    approvalsScreenMat.needsUpdate = true;
+    oldTex?.dispose();
 
     while (approvalFoldersGroup.children.length > 0) {
       approvalFoldersGroup.remove(approvalFoldersGroup.children[0]);
@@ -1503,6 +2358,9 @@ export function buildOfficeArchitecture(
     deskRugMat.color.setHex(pal.rugColor);
     mats.plaster.color.setHex(pal.wallColor);
     mats.oak.color.setHex(pal.oakColor);
+    researchRugMat.color.setHex(themeId === "slate" ? 0xcfdbe0 : 0xd9ece9);
+    bsRugMat.color.setHex(themeId === "slate" ? 0xd2d5e6 : 0xe3e4f4);
+    devRugMat.color.setHex(themeId === "slate" ? 0xcad8eb : 0xdbe5f4);
   };
 
   const applyLightingMood = (
@@ -1512,13 +2370,13 @@ export function buildOfficeArchitecture(
   ) => {
     if (mood === "day") {
       scene.background = new THREE.Color(0xdce5ef);
-      scene.fog = new THREE.Fog(0xdce5ef, 28, 58);
+      scene.fog = new THREE.Fog(0xdce5ef, 34, 78);
       lighting.hemi.color.setHex(0xeef5ff);
       lighting.hemi.groundColor.setHex(0xa89278);
       lighting.hemi.intensity = 0.95;
       lighting.keyLight.color.setHex(0xfff1dc);
       lighting.keyLight.intensity = 1.85;
-      lighting.keyLight.position.set(-14, 18, 12);
+      lighting.keyLight.position.set(-10, 19, 14);
       lighting.rimLight.color.setHex(0xc7dcf5);
       lighting.rimLight.intensity = 0.7;
       mats.lampGlow.emissiveIntensity = 0.45;
@@ -1530,15 +2388,18 @@ export function buildOfficeArchitecture(
       });
       brainScreenMat.emissiveIntensity = 0.25;
       standupScreenMat.emissiveIntensity = 0.35;
+      researchScreenMat.emissiveIntensity = 0.28;
+      brainstormScreenMat.emissiveIntensity = 0.16;
+      devScreenMat.emissiveIntensity = 0.45;
     } else if (mood === "dusk") {
       scene.background = new THREE.Color(0x524c63);
-      scene.fog = new THREE.Fog(0x524c63, 28, 60);
+      scene.fog = new THREE.Fog(0x524c63, 34, 78);
       lighting.hemi.color.setHex(0xd8b4fe);
       lighting.hemi.groundColor.setHex(0x5b4636);
       lighting.hemi.intensity = 0.78;
       lighting.keyLight.color.setHex(0xfdb97d);
       lighting.keyLight.intensity = 1.55;
-      lighting.keyLight.position.set(-18, 9, 10);
+      lighting.keyLight.position.set(-14, 10, 12);
       lighting.rimLight.color.setHex(0x8fa8d6);
       lighting.rimLight.intensity = 0.65;
       mats.lampGlow.emissiveIntensity = 1.35;
@@ -1550,15 +2411,18 @@ export function buildOfficeArchitecture(
       });
       brainScreenMat.emissiveIntensity = 0.48;
       standupScreenMat.emissiveIntensity = 0.52;
+      researchScreenMat.emissiveIntensity = 0.48;
+      brainstormScreenMat.emissiveIntensity = 0.34;
+      devScreenMat.emissiveIntensity = 0.68;
     } else {
       scene.background = new THREE.Color(0x161f2e);
-      scene.fog = new THREE.Fog(0x161f2e, 26, 56);
+      scene.fog = new THREE.Fog(0x161f2e, 32, 74);
       lighting.hemi.color.setHex(0x64748b);
       lighting.hemi.groundColor.setHex(0x1e293b);
       lighting.hemi.intensity = 0.62;
       lighting.keyLight.color.setHex(0xcbd5e1);
       lighting.keyLight.intensity = 0.9;
-      lighting.keyLight.position.set(-12, 16, 12);
+      lighting.keyLight.position.set(-10, 16, 12);
       lighting.rimLight.color.setHex(0x38bdf8);
       lighting.rimLight.intensity = 0.75;
       mats.lampGlow.emissiveIntensity = 1.8;
@@ -1570,6 +2434,9 @@ export function buildOfficeArchitecture(
       });
       brainScreenMat.emissiveIntensity = 0.7;
       standupScreenMat.emissiveIntensity = 0.68;
+      researchScreenMat.emissiveIntensity = 0.72;
+      brainstormScreenMat.emissiveIntensity = 0.52;
+      devScreenMat.emissiveIntensity = 0.92;
     }
   };
 
@@ -1616,6 +2483,8 @@ export function buildOfficeArchitecture(
     activeCardTextures.forEach((t) => t.dispose());
     kanbanBoardTex.dispose();
     brainArchiveTex.dispose();
+    researchBoardTex.dispose();
+    devBoardTex.dispose();
     standupScreenTex?.dispose();
     folderGeo.dispose();
     folderMat.dispose();
@@ -1640,6 +2509,8 @@ export function buildOfficeArchitecture(
     updateKanban,
     updateBrainArchive,
     updateStandupScreen,
+    updateResearchBoard,
+    updateDevBoard,
     updateMcpStatus,
     updateApprovalsBadge,
     updateJanitorBadge,

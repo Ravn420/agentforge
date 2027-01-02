@@ -29,7 +29,9 @@ import {
   saveResearchConfig,
   resetResearchConfig,
   draftResearchPlan,
+  answerResearchFollowUp,
 } from "../../server_deep_research";
+import { validatePublicHttpUrl } from "../bots/linkPreview";
 
 import { resolveChatSystemPromptForModel } from "../modelSystemPromptStore";
 import {
@@ -308,6 +310,10 @@ chatResearchRouter.get("/api/research/stream/:id", (req, res) => {
       sub_questions: job.sub_questions,
       sources_count: job.sources.length,
       findings_count: job.findings.length,
+      contradictions_count: (job.contradictions || []).length,
+      gaps_count: (job.gaps || []).length,
+      read_count: job.sources.filter((s) => s.read_full_page).length,
+      coverage_history: job.coverage_history || [],
       latest_sources: job.sources.slice(-6),
       activity_log: job.activity_log.slice(-12),
       error: job.error,
@@ -323,6 +329,14 @@ chatResearchRouter.get("/api/research/stream/:id", (req, res) => {
         message: job.progress.message,
         sources: job.sources,
         findings: job.findings,
+        contradictions: job.contradictions || [],
+        gaps: job.gaps || [],
+        coverage_history: job.coverage_history || [],
+        citation_audit: job.citation_audit || null,
+        quality_score: job.quality_score || null,
+        follow_up_questions: job.follow_up_questions || [],
+        follow_up_turns: job.follow_up_turns || [],
+        early_stopped_reason: job.early_stopped_reason,
         sub_questions: job.sub_questions,
         stats: job.stats,
         report: job.report_markdown,
@@ -358,11 +372,16 @@ chatResearchRouter.get("/api/research/status/:id", (req, res) => {
     progress: job.progress,
     sources_count: job.sources.length,
     findings_count: job.findings.length,
+    contradictions_count: (job.contradictions || []).length,
+    gaps_count: (job.gaps || []).length,
+    read_count: job.sources.filter((s) => s.read_full_page).length,
+    coverage_history: job.coverage_history || [],
     latest_sources: job.sources.slice(-6),
     sub_questions: job.sub_questions,
     current_round: job.current_round,
     max_rounds: job.max_rounds,
     category: job.category,
+    early_stopped_reason: job.early_stopped_reason,
     activity_log: job.activity_log.slice(-12),
   });
 });
@@ -378,6 +397,14 @@ const handleResearchResult = (req: any, res: any) => {
     sources: job.sources,
     raw_findings: job.findings,
     findings: job.findings,
+    contradictions: job.contradictions || [],
+    gaps: job.gaps || [],
+    coverage_history: job.coverage_history || [],
+    citation_audit: job.citation_audit || null,
+    quality_score: job.quality_score || null,
+    follow_up_questions: job.follow_up_questions || [],
+    follow_up_turns: job.follow_up_turns || [],
+    early_stopped_reason: job.early_stopped_reason,
     stats: job.stats,
     sub_questions: job.sub_questions,
     queries: job.queries,
@@ -440,6 +467,97 @@ chatResearchRouter.post("/api/research/cancel/:id", (req, res) => {
   res.json({ cancelled });
 });
 
+chatResearchRouter.post("/api/research/:id/followup", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const question = String(req.body?.question || "").trim();
+    const model = typeof req.body?.model === "string" ? req.body.model : undefined;
+    if (!question) {
+      return res.status(400).json({ error: "Follow-up question is required." });
+    }
+    const turn = await answerResearchFollowUp({
+      jobId: id,
+      question,
+      preferredModel: model,
+      ai,
+    });
+    res.json({ turn });
+  } catch (err: any) {
+    const status = /not found/i.test(String(err?.message || "")) ? 404 : 500;
+    res.status(status).json({ error: err?.message || "Failed to answer follow-up question." });
+  }
+});
+
+chatResearchRouter.get("/api/research/export/:id", (req, res) => {
+  const id = req.params.id;
+  const format = String(req.query.format || "json").toLowerCase();
+  const job = getActiveJob(id) || loadResearchFromDisk(id);
+  if (!job) {
+    return res.status(404).json({ error: "Research report not found." });
+  }
+  const safeSlug =
+    String(job.query || "research")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "research";
+
+  if (format === "md" || format === "markdown") {
+    res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeSlug}-report.md"`);
+    return res.send(job.report_markdown || "");
+  }
+
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${safeSlug}-evidence.json"`);
+  return res.send(
+    JSON.stringify(
+      {
+        id: job.id,
+        query: job.query,
+        category: job.category,
+        completed_at: job.completed_at,
+        stats: job.stats,
+        quality_score: job.quality_score || null,
+        citation_audit: job.citation_audit || null,
+        early_stopped_reason: job.early_stopped_reason || null,
+        sub_questions: job.sub_questions,
+        queries: job.queries,
+        coverage_history: job.coverage_history || [],
+        contradictions: job.contradictions || [],
+        gaps: job.gaps || [],
+        findings: job.findings,
+        sources: job.sources,
+        follow_up_questions: job.follow_up_questions || [],
+        follow_up_turns: job.follow_up_turns || [],
+        report_markdown: job.report_markdown,
+      },
+      null,
+      2
+    )
+  );
+});
+
+function sanitizeDomainList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) && typeof raw !== "string") return undefined;
+  const items = Array.isArray(raw) ? raw : raw.split(/[,\n]/);
+  const clean: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const d = String(item || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .replace(/\/.*$/, "")
+      .replace(/^www\./, "");
+    if (!d || d.length > 120 || !/^[a-z0-9.-]+$/.test(d) || seen.has(d)) continue;
+    seen.add(d);
+    clean.push(d);
+    if (clean.length >= 40) break;
+  }
+  return clean;
+}
+
 chatResearchRouter.get("/api/research/config", (_req, res) => {
   const cfg = getResearchConfig();
   res.json({
@@ -448,11 +566,17 @@ chatResearchRouter.get("/api/research/config", (_req, res) => {
     defaultRounds: cfg.defaultRounds,
     extractionConcurrency: cfg.extractionConcurrency,
     dateFreshness: cfg.dateFreshness,
+    citationStyle: cfg.citationStyle,
+    maxTimePerSession: cfg.maxTimePerSession,
+    autoStopConsensusThreshold: cfg.autoStopConsensusThreshold,
+    searxngBaseUrl: cfg.searxngBaseUrl,
+    googleCseCx: cfg.googleCseCx,
     domainAllowlist: cfg.domainAllowlist,
     domainBlocklist: cfg.domainBlocklist,
     hasTavilyKey: Boolean(cfg.tavilyApiKey || process.env.TAVILY_API_KEY),
     hasBraveKey: Boolean(cfg.braveApiKey || process.env.BRAVE_API_KEY),
     hasExaKey: Boolean(cfg.exaApiKey || process.env.EXA_API_KEY),
+    hasGoogleCseKey: Boolean(cfg.googleCseApiKey || process.env.GOOGLE_CSE_API_KEY),
   });
 });
 
@@ -461,20 +585,52 @@ chatResearchRouter.post("/api/research/config", (req, res) => {
   const patch: Record<string, any> = {};
   if (body.searchDepth === "basic" || body.searchDepth === "advanced") patch.searchDepth = body.searchDepth;
   if (typeof body.defaultSearchProvider === "string" && body.defaultSearchProvider.trim()) {
-    patch.defaultSearchProvider = body.defaultSearchProvider.trim();
+    patch.defaultSearchProvider = body.defaultSearchProvider.trim().slice(0, 80);
   }
   if (typeof body.defaultRounds === "number" || typeof body.defaultRounds === "string") {
     patch.defaultRounds = Math.min(25, Math.max(3, Number(body.defaultRounds) || 3));
   }
   if (typeof body.extractionConcurrency === "number" || typeof body.extractionConcurrency === "string") {
-    patch.extractionConcurrency = Math.min(4, Math.max(1, Number(body.extractionConcurrency) || 2));
+    patch.extractionConcurrency = Math.min(3, Math.max(1, Number(body.extractionConcurrency) || 2));
   }
   if (["any", "day", "week", "month", "year"].includes(body.dateFreshness)) {
     patch.dateFreshness = body.dateFreshness;
   }
+  if (["numeric", "apa", "chicago"].includes(body.citationStyle)) {
+    patch.citationStyle = body.citationStyle;
+  }
+  if (typeof body.maxTimePerSession === "number" || typeof body.maxTimePerSession === "string") {
+    patch.maxTimePerSession = Math.min(900, Math.max(60, Number(body.maxTimePerSession) || 300));
+  }
+  if (typeof body.autoStopConsensusThreshold === "number" || typeof body.autoStopConsensusThreshold === "string") {
+    const raw = Number(body.autoStopConsensusThreshold);
+    if (Number.isFinite(raw)) {
+      patch.autoStopConsensusThreshold = Math.min(0.98, Math.max(0.65, raw > 1 ? raw / 100 : raw));
+    }
+  }
+  if (typeof body.searxngBaseUrl === "string") {
+    const candidate = body.searxngBaseUrl.trim();
+    if (!candidate) {
+      patch.searxngBaseUrl = "";
+    } else {
+      try {
+        patch.searxngBaseUrl = validatePublicHttpUrl(candidate).origin;
+      } catch (err: any) {
+        return res.status(400).json({ error: `Invalid SearXNG URL: ${err?.message || "blocked"}` });
+      }
+    }
+  }
+  const allow = sanitizeDomainList(body.domainAllowlist);
+  if (allow !== undefined) patch.domainAllowlist = allow;
+  const block = sanitizeDomainList(body.domainBlocklist);
+  if (block !== undefined) patch.domainBlocklist = block;
+
   if (typeof body.tavilyApiKey === "string") patch.tavilyApiKey = body.tavilyApiKey.trim();
   if (typeof body.braveApiKey === "string") patch.braveApiKey = body.braveApiKey.trim();
   if (typeof body.exaApiKey === "string") patch.exaApiKey = body.exaApiKey.trim();
+  if (typeof body.googleCseApiKey === "string") patch.googleCseApiKey = body.googleCseApiKey.trim();
+  if (typeof body.googleCseCx === "string") patch.googleCseCx = body.googleCseCx.trim().slice(0, 120);
+
   const updated = saveResearchConfig(patch);
   res.json({
     ok: true,
@@ -483,13 +639,31 @@ chatResearchRouter.post("/api/research/config", (req, res) => {
     defaultRounds: updated.defaultRounds,
     extractionConcurrency: updated.extractionConcurrency,
     dateFreshness: updated.dateFreshness,
+    citationStyle: updated.citationStyle,
+    maxTimePerSession: updated.maxTimePerSession,
+    autoStopConsensusThreshold: updated.autoStopConsensusThreshold,
+    searxngBaseUrl: updated.searxngBaseUrl,
+    googleCseCx: updated.googleCseCx,
+    domainAllowlist: updated.domainAllowlist,
+    domainBlocklist: updated.domainBlocklist,
     hasTavilyKey: Boolean(updated.tavilyApiKey || process.env.TAVILY_API_KEY),
     hasBraveKey: Boolean(updated.braveApiKey || process.env.BRAVE_API_KEY),
     hasExaKey: Boolean(updated.exaApiKey || process.env.EXA_API_KEY),
+    hasGoogleCseKey: Boolean(updated.googleCseApiKey || process.env.GOOGLE_CSE_API_KEY),
   });
 });
 
 chatResearchRouter.post("/api/research/config/reset", (_req, res) => {
   const cfg = resetResearchConfig();
-  res.json({ ok: true, searchDepth: cfg.searchDepth, defaultRounds: cfg.defaultRounds });
+  res.json({
+    ok: true,
+    searchDepth: cfg.searchDepth,
+    defaultRounds: cfg.defaultRounds,
+    dateFreshness: cfg.dateFreshness,
+    citationStyle: cfg.citationStyle,
+    maxTimePerSession: cfg.maxTimePerSession,
+    autoStopConsensusThreshold: cfg.autoStopConsensusThreshold,
+    domainAllowlist: cfg.domainAllowlist,
+    domainBlocklist: cfg.domainBlocklist,
+  });
 });

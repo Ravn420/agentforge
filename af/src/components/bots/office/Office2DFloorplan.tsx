@@ -21,6 +21,9 @@ export type FloorplanSelection =
   | { kind: "mcp" }
   | { kind: "gym" }
   | { kind: "janitor" }
+  | { kind: "research" }
+  | { kind: "brainstorm" }
+  | { kind: "development" }
   | null;
 
 interface Office2DFloorplanProps {
@@ -40,7 +43,7 @@ const VIEW_W = OFFICE_DIMS.width + PAD * 2;
 const VIEW_H = OFFICE_DIMS.depth + PAD * 2;
 
 function toSvgX(x: number): number {
-  return x + OFFICE_DIMS.halfW + PAD;
+  return x - OFFICE_DIMS.minX + PAD;
 }
 function toSvgY(z: number): number {
   return z + OFFICE_DIMS.halfD + PAD;
@@ -71,6 +74,9 @@ export const Office2DFloorplan: React.FC<Office2DFloorplanProps> = ({
   let mcpIdx = 0;
   let brIdx = 0;
   let gymIdx = 0;
+  let resIdx = 0;
+  let bsIdx = 0;
+  let devIdx = 0;
 
   snapshot.bots.forEach((bot, idx) => {
     const slot = slots[idx % slots.length];
@@ -92,6 +98,12 @@ export const Office2DFloorplan: React.FC<Office2DFloorplanProps> = ({
       pos = ZONE_POSITIONS.gymSpots[gymIdx++ % ZONE_POSITIONS.gymSpots.length];
     } else if (act.state === "cleanup") {
       pos = ZONE_POSITIONS.janitorSpots[0];
+    } else if (act.state === "deep_research") {
+      pos = ZONE_POSITIONS.researchSpots[resIdx++ % ZONE_POSITIONS.researchSpots.length];
+    } else if (act.state === "brainstorming") {
+      pos = ZONE_POSITIONS.brainstormSpots[bsIdx++ % ZONE_POSITIONS.brainstormSpots.length];
+    } else if (act.state === "development") {
+      pos = ZONE_POSITIONS.developmentSpots[devIdx++ % ZONE_POSITIONS.developmentSpots.length];
     }
     const accent = `#${getBotAccentColor(bot, idx).toString(16).padStart(6, "0")}`;
     botPositions.set(bot.id, { x: pos.x, z: pos.z, act, accent });
@@ -115,7 +127,7 @@ export const Office2DFloorplan: React.FC<Office2DFloorplanProps> = ({
       >
         {/* Floor boundary */}
         <rect
-          x={toSvgX(-OFFICE_DIMS.halfW)}
+          x={toSvgX(OFFICE_DIMS.minX)}
           y={toSvgY(-OFFICE_DIMS.halfD)}
           width={OFFICE_DIMS.width}
           height={OFFICE_DIMS.depth}
@@ -124,6 +136,27 @@ export const Office2DFloorplan: React.FC<Office2DFloorplanProps> = ({
           stroke={floorStroke}
           strokeWidth={0.14}
         />
+
+        {/* North Wing back extension floor tint & glass partition walls with open doorways */}
+        <rect
+          x={toSvgX(-12.0)}
+          y={toSvgY(-18.5)}
+          width={24}
+          height={10}
+          rx={0.2}
+          fill={nightTone ? "#182436" : "#f1f5f9"}
+          opacity={0.75}
+        />
+        <g stroke={nightTone ? "#64748b" : "#94a3b8"} strokeWidth={0.16} strokeLinecap="square">
+          {/* Back wall partition at z = -8.5 leaving 2.2m doorways at -8.0, 0, +8.0 */}
+          <line x1={toSvgX(-12.0)} y1={toSvgY(-8.5)} x2={toSvgX(-9.5)} y2={toSvgY(-8.5)} />
+          <line x1={toSvgX(-6.5)} y1={toSvgY(-8.5)} x2={toSvgX(-1.5)} y2={toSvgY(-8.5)} />
+          <line x1={toSvgX(1.5)} y1={toSvgY(-8.5)} x2={toSvgX(6.5)} y2={toSvgY(-8.5)} />
+          <line x1={toSvgX(9.5)} y1={toSvgY(-8.5)} x2={toSvgX(12.0)} y2={toSvgY(-8.5)} />
+          {/* Side room dividers at x = -4.0 and x = +4.0 */}
+          <line x1={toSvgX(-4.0)} y1={toSvgY(-18.5)} x2={toSvgX(-4.0)} y2={toSvgY(-8.5)} />
+          <line x1={toSvgX(4.0)} y1={toSvgY(-18.5)} x2={toSvgX(4.0)} y2={toSvgY(-8.5)} />
+        </g>
 
         {/* Desk pods */}
         {slots.map((slot) => {
@@ -216,9 +249,50 @@ export const Office2DFloorplan: React.FC<Office2DFloorplanProps> = ({
             label: "Janitor",
             sub: residualTotal > 0 ? `${residualTotal} temp` : "Clean",
             alert: residualTotal > 0,
+            accent: undefined as string | undefined,
+          },
+          {
+            kind: "research" as const,
+            x: ZONE_POSITIONS.research.x,
+            z: ZONE_POSITIONS.research.z,
+            w: 8.2,
+            h: 4.9,
+            label: "Research Room",
+            sub: `${snapshot.brain.length} notes · Verified`,
+            alert: false,
+            accent: "#0f766e",
+          },
+          {
+            kind: "brainstorm" as const,
+            x: ZONE_POSITIONS.brainstorm.x,
+            z: ZONE_POSITIONS.brainstorm.z,
+            w: 8.2,
+            h: 4.9,
+            label: "Brainstorming Lounge",
+            sub: `${snapshot.groupChats.length} rooms · Ideate`,
+            alert: false,
+            accent: "#4f46e5",
+          },
+          {
+            kind: "development" as const,
+            x: ZONE_POSITIONS.development.x,
+            z: ZONE_POSITIONS.development.z,
+            w: 8.2,
+            h: 4.9,
+            label: "Development Office",
+            sub: `${snapshot.kanban.filter((k) => k.column === "running").length} running · ${queuedCount} queued`,
+            alert: false,
+            accent: "#2563eb",
           },
         ].map((z) => {
           const isSel = selected?.kind === z.kind;
+          const borderColor = isSel
+            ? z.accent || "#0f766e"
+            : z.alert
+              ? "#d97706"
+              : z.accent
+                ? z.accent
+                : zoneStroke;
           return (
             <g
               key={z.kind}
@@ -230,16 +304,27 @@ export const Office2DFloorplan: React.FC<Office2DFloorplanProps> = ({
                 y={toSvgY(z.z) - z.h / 2}
                 width={z.w}
                 height={z.h}
-                rx={0.2}
+                rx={0.22}
                 fill={zoneFill}
-                stroke={isSel ? "#0f766e" : z.alert ? "#d97706" : zoneStroke}
-                strokeWidth={isSel ? 0.16 : 0.09}
+                stroke={borderColor}
+                strokeWidth={isSel ? 0.2 : z.accent ? 0.12 : 0.09}
               />
+              {z.accent && (
+                <rect
+                  x={toSvgX(z.x) - z.w / 2}
+                  y={toSvgY(z.z) - z.h / 2}
+                  width={z.w}
+                  height={0.34}
+                  rx={0.14}
+                  fill={z.accent}
+                  opacity={0.9}
+                />
+              )}
               <text
                 x={toSvgX(z.x)}
                 y={toSvgY(z.z) - 0.12}
                 textAnchor="middle"
-                fontSize={0.56}
+                fontSize={z.accent ? 0.64 : 0.56}
                 fontWeight={600}
                 fill={labelFill}
               >
@@ -247,9 +332,9 @@ export const Office2DFloorplan: React.FC<Office2DFloorplanProps> = ({
               </text>
               <text
                 x={toSvgX(z.x)}
-                y={toSvgY(z.z) + 0.44}
+                y={toSvgY(z.z) + 0.48}
                 textAnchor="middle"
-                fontSize={0.42}
+                fontSize={z.accent ? 0.46 : 0.42}
                 fill={z.alert ? "#b45309" : subFill}
               >
                 {z.sub}

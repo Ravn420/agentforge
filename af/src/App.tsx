@@ -540,6 +540,7 @@ function AppInner() {
       { id: "gemini", name: "Google Gemini", icon: "✨", desc: "Built-in Gemini models" },
       { id: "githubcopilot", name: "GitHub Copilot", icon: "🐙", desc: "OAuth Copilot models" },
       { id: "venice", name: "Venice.ai", icon: "🕶️", desc: "Private rotating identity pool" },
+      { id: "manus", name: "Manus AI", icon: "🦾", desc: "Multi-account Manus AI pool" },
     ];
     for (const item of defaults) {
       byScope.set(getProviderScopeId(item.id), item);
@@ -2457,6 +2458,7 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               models={catalogModels}
               notify={notify}
               initialTab={botsInitialTab}
+              onOpenAppView={openView}
             />
           )}
 
@@ -2882,6 +2884,8 @@ ${result.phase4_convergence.actionableNextSteps.map((s, idx) => `${idx + 1}. **$
               onRemoveCustomProvider={handleRemoveCustomProvider}
               modelSystemPrompts={modelSystemPrompts}
               onEditSystemPrompt={openSystemPromptEditor}
+              onNotify={notify}
+              onProvidersRefresh={refreshLlmProviders}
             />
           )}
 

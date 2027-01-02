@@ -22,6 +22,8 @@ interface ResearchSourceItem {
   domain?: string;
   provider?: string;
   publishedDate?: string;
+  source_tier?: "primary" | "academic" | "reference" | "community" | "web";
+  read_full_page?: boolean;
 }
 
 interface ResearchFindingItem {
@@ -31,6 +33,55 @@ interface ResearchFindingItem {
   source_url: string;
   confidence: number;
   type: "verified" | "contrasting" | "statistic" | "emerging";
+}
+
+interface ResearchContradictionItem {
+  topic: string;
+  side_a: string;
+  side_b: string;
+  source_a?: string;
+  source_b?: string;
+  resolution_note?: string;
+}
+
+interface CitationAuditSummary {
+  total_citations: number;
+  valid_citations: number;
+  invalid_citations_stripped: number;
+  unique_sources_cited: number;
+  total_sources: number;
+  citation_coverage_pct: number;
+  support_rate_pct: number;
+  issues: string[];
+}
+
+interface QualityScoreSummary {
+  overall: number;
+  source_diversity: number;
+  citation_integrity: number;
+  corroboration: number;
+  coverage: number;
+  unique_domains: number;
+  authoritative_sources: number;
+  full_pages_read: number;
+  warnings: string[];
+}
+
+interface CoverageSnapshotItem {
+  round: number;
+  coverage: number;
+  new_sources: number;
+  contradictions_found: number;
+  note: string;
+}
+
+interface FollowUpTurnItem {
+  id: string;
+  question: string;
+  answer: string;
+  model_used: string;
+  created_at: number;
+  invalid_citations_stripped: number;
 }
 
 function renderInlineMarkdown(
@@ -348,14 +399,29 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
   const [activityLogs, setActivityLogs] = useState<Array<{ time: number; type: string; message: string }>>([]);
   const [sources, setSources] = useState<ResearchSourceItem[]>([]);
   const [findings, setFindings] = useState<ResearchFindingItem[]>([]);
+  const [contradictions, setContradictions] = useState<ResearchContradictionItem[]>([]);
+  const [gaps, setGaps] = useState<string[]>([]);
+  const [coverageHistory, setCoverageHistory] = useState<CoverageSnapshotItem[]>([]);
+  const [citationAudit, setCitationAudit] = useState<CitationAuditSummary | null>(null);
+  const [qualityScore, setQualityScore] = useState<QualityScoreSummary | null>(null);
+  const [earlyStoppedReason, setEarlyStoppedReason] = useState<string>("");
+  const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
+  const [followUpTurns, setFollowUpTurns] = useState<FollowUpTurnItem[]>([]);
+  const [followUpInput, setFollowUpInput] = useState("");
+  const [followUpBusy, setFollowUpBusy] = useState(false);
+
   const [liveSourcesCount, setLiveSourcesCount] = useState(0);
   const [liveFindingsCount, setLiveFindingsCount] = useState(0);
+  const [liveReadCount, setLiveReadCount] = useState(0);
+  const [liveCoveragePct, setLiveCoveragePct] = useState(0);
+  const [liveContradictionsCount, setLiveContradictionsCount] = useState(0);
+  const [liveGapsCount, setLiveGapsCount] = useState(0);
   const [reportMarkdown, setReportMarkdown] = useState<string>("");
   const [reportStats, setReportStats] = useState<any>(null);
   const [showLiveSynapse, setShowLiveSynapse] = useState(true);
 
   // Completed Report display controls
-  const [reportTab, setReportTab] = useState<"visual" | "matrix" | "sources" | "synapse" | "markdown">("visual");
+  const [reportTab, setReportTab] = useState<"visual" | "matrix" | "audit" | "sources" | "synapse" | "markdown">("visual");
   const [findingTypeFilter, setFindingTypeFilter] = useState<"all" | "verified" | "statistic" | "contrasting" | "emerging">("all");
   const [sourceFilter, setSourceFilter] = useState("");
   const [highlightedSourceIdx, setHighlightedSourceIdx] = useState<number | null>(null);
@@ -366,10 +432,20 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
   const [showSettings, setShowSettings] = useState(false);
   const [searchDepth, setSearchDepth] = useState<"basic" | "advanced">("advanced");
   const [concurrency, setConcurrency] = useState(2);
+  const [dateFreshness, setDateFreshness] = useState<"any" | "day" | "week" | "month" | "year">("any");
+  const [citationStyle, setCitationStyle] = useState<"numeric" | "apa" | "chicago">("numeric");
+  const [maxTimePerSession, setMaxTimePerSession] = useState(300);
+  const [autoStopThreshold, setAutoStopThreshold] = useState(85);
+  const [domainAllowText, setDomainAllowText] = useState("");
+  const [domainBlockText, setDomainBlockText] = useState("");
+  const [searxngUrlInput, setSearxngUrlInput] = useState("");
   const [tavilyKeyInput, setTavilyKeyInput] = useState("");
   const [braveKeyInput, setBraveKeyInput] = useState("");
+  const [exaKeyInput, setExaKeyInput] = useState("");
   const [hasTavilyKey, setHasTavilyKey] = useState(false);
   const [hasBraveKey, setHasBraveKey] = useState(false);
+  const [hasExaKey, setHasExaKey] = useState(false);
+  const [hasGoogleCseKey, setHasGoogleCseKey] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
 
   // Library state
@@ -396,8 +472,19 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
         if (!cfg) return;
         if (cfg.searchDepth === "basic" || cfg.searchDepth === "advanced") setSearchDepth(cfg.searchDepth);
         if (cfg.extractionConcurrency) setConcurrency(Number(cfg.extractionConcurrency) || 2);
+        if (["any", "day", "week", "month", "year"].includes(cfg.dateFreshness)) setDateFreshness(cfg.dateFreshness);
+        if (["numeric", "apa", "chicago"].includes(cfg.citationStyle)) setCitationStyle(cfg.citationStyle);
+        if (cfg.maxTimePerSession) setMaxTimePerSession(Number(cfg.maxTimePerSession) || 300);
+        if (typeof cfg.autoStopConsensusThreshold === "number") {
+          setAutoStopThreshold(Math.round(cfg.autoStopConsensusThreshold * 100));
+        }
+        if (Array.isArray(cfg.domainAllowlist)) setDomainAllowText(cfg.domainAllowlist.join(", "));
+        if (Array.isArray(cfg.domainBlocklist)) setDomainBlockText(cfg.domainBlocklist.join(", "));
+        if (typeof cfg.searxngBaseUrl === "string") setSearxngUrlInput(cfg.searxngBaseUrl);
         setHasTavilyKey(Boolean(cfg.hasTavilyKey));
         setHasBraveKey(Boolean(cfg.hasBraveKey));
+        setHasExaKey(Boolean(cfg.hasExaKey));
+        setHasGoogleCseKey(Boolean(cfg.hasGoogleCseKey));
       })
       .catch(() => {});
 
@@ -465,9 +552,17 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
       const body: Record<string, any> = {
         searchDepth,
         extractionConcurrency: concurrency,
+        dateFreshness,
+        citationStyle,
+        maxTimePerSession,
+        autoStopConsensusThreshold: autoStopThreshold / 100,
+        searxngBaseUrl: searxngUrlInput.trim(),
+        domainAllowlist: domainAllowText,
+        domainBlocklist: domainBlockText,
       };
       if (tavilyKeyInput.trim()) body.tavilyApiKey = tavilyKeyInput.trim();
       if (braveKeyInput.trim()) body.braveApiKey = braveKeyInput.trim();
+      if (exaKeyInput.trim()) body.exaApiKey = exaKeyInput.trim();
       const res = await fetch("/api/research/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -477,15 +572,42 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
         const data = await res.json();
         setHasTavilyKey(Boolean(data.hasTavilyKey));
         setHasBraveKey(Boolean(data.hasBraveKey));
+        setHasExaKey(Boolean(data.hasExaKey));
+        setHasGoogleCseKey(Boolean(data.hasGoogleCseKey));
+        if (Array.isArray(data.domainAllowlist)) setDomainAllowText(data.domainAllowlist.join(", "));
+        if (Array.isArray(data.domainBlocklist)) setDomainBlockText(data.domainBlocklist.join(", "));
         setTavilyKeyInput("");
         setBraveKeyInput("");
+        setExaKeyInput("");
         setShowSettings(false);
         notify("Research engine configuration saved.");
+      } else {
+        const err = await res.json().catch(() => null);
+        notify(err?.error || "Failed to save research configuration.");
       }
     } catch {
       notify("Failed to save research configuration.");
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleResetConfig = async () => {
+    try {
+      const res = await fetch("/api/research/config/reset", { method: "POST" });
+      if (res.ok) {
+        const data = await res.json();
+        setSearchDepth(data.searchDepth || "advanced");
+        setDateFreshness(data.dateFreshness || "any");
+        setCitationStyle(data.citationStyle || "numeric");
+        setMaxTimePerSession(Number(data.maxTimePerSession) || 300);
+        setAutoStopThreshold(Math.round((data.autoStopConsensusThreshold || 0.85) * 100));
+        if (Array.isArray(data.domainAllowlist)) setDomainAllowText(data.domainAllowlist.join(", "));
+        if (Array.isArray(data.domainBlocklist)) setDomainBlockText(data.domainBlocklist.join(", "));
+        notify("Reset research settings to defaults.");
+      }
+    } catch {
+      notify("Could not reset settings.");
     }
   };
 
@@ -536,8 +658,21 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
     setActivityLogs([{ time: Date.now(), type: "start", message: `Launched deep research run for "${query.trim().slice(0, 100)}"` }]);
     setSources([]);
     setFindings([]);
+    setContradictions([]);
+    setGaps([]);
+    setCoverageHistory([]);
+    setCitationAudit(null);
+    setQualityScore(null);
+    setEarlyStoppedReason("");
+    setFollowUpQuestions([]);
+    setFollowUpTurns([]);
+    setFollowUpInput("");
     setLiveSourcesCount(0);
     setLiveFindingsCount(0);
+    setLiveReadCount(0);
+    setLiveCoveragePct(0);
+    setLiveContradictionsCount(0);
+    setLiveGapsCount(0);
     setReportMarkdown("");
     setReportStats(null);
     setReportTab("visual");
@@ -567,6 +702,26 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
     }
   };
 
+  const applyResearchCompletionPayload = (jobId: string, data: any) => {
+    completedLoadedRef.current = jobId;
+    setReportMarkdown(data.report || data.result || data.report_markdown || "");
+    setSources(data.sources || []);
+    setFindings(data.findings || data.raw_findings || []);
+    setContradictions(Array.isArray(data.contradictions) ? data.contradictions : []);
+    setGaps(Array.isArray(data.gaps) ? data.gaps : []);
+    setCoverageHistory(Array.isArray(data.coverage_history) ? data.coverage_history : []);
+    setCitationAudit(data.citation_audit || null);
+    setQualityScore(data.quality_score || null);
+    setEarlyStoppedReason(data.early_stopped_reason || "");
+    setFollowUpQuestions(Array.isArray(data.follow_up_questions) ? data.follow_up_questions : []);
+    setFollowUpTurns(Array.isArray(data.follow_up_turns) ? data.follow_up_turns : []);
+    setReportStats(data.stats || null);
+    if (Array.isArray(data.sub_questions) && data.sub_questions.length > 0) setPlan(data.sub_questions);
+    if (Array.isArray(data.activity_log)) mergeActivityLogs(data.activity_log);
+    setJobStatus("done");
+    setProgressPercent(100);
+  };
+
   const startFallbackPolling = (jobId: string) => {
     if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
 
@@ -582,6 +737,11 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
         if (data.progress?.message) setStageMessage(data.progress.message);
         if (typeof data.sources_count === "number") setLiveSourcesCount(data.sources_count);
         if (typeof data.findings_count === "number") setLiveFindingsCount(data.findings_count);
+        if (typeof data.read_count === "number") setLiveReadCount(data.read_count);
+        if (typeof data.progress?.coverage_pct === "number") setLiveCoveragePct(data.progress.coverage_pct);
+        if (typeof data.contradictions_count === "number") setLiveContradictionsCount(data.contradictions_count);
+        if (typeof data.gaps_count === "number") setLiveGapsCount(data.gaps_count);
+        if (Array.isArray(data.coverage_history)) setCoverageHistory(data.coverage_history);
         if (Array.isArray(data.sub_questions) && data.sub_questions.length > 0) setPlan(data.sub_questions);
         if (Array.isArray(data.latest_sources) && data.latest_sources.length > 0) {
           setSources(data.latest_sources);
@@ -624,6 +784,11 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
         if (data.message) setStageMessage(data.message);
         if (typeof data.sources_count === "number") setLiveSourcesCount(data.sources_count);
         if (typeof data.findings_count === "number") setLiveFindingsCount(data.findings_count);
+        if (typeof data.read_count === "number") setLiveReadCount(data.read_count);
+        if (typeof data.coverage_pct === "number") setLiveCoveragePct(data.coverage_pct);
+        if (typeof data.contradictions_count === "number") setLiveContradictionsCount(data.contradictions_count);
+        if (typeof data.gaps_count === "number") setLiveGapsCount(data.gaps_count);
+        if (Array.isArray(data.coverage_history)) setCoverageHistory(data.coverage_history);
         if (Array.isArray(data.sub_questions) && data.sub_questions.length > 0) setPlan(data.sub_questions);
         if (Array.isArray(data.latest_sources) && data.latest_sources.length > 0) {
           setSources(data.latest_sources);
@@ -637,13 +802,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
         if (data.status === "done") {
           stopListeners();
           if (data.report) {
-            completedLoadedRef.current = jobId;
-            setReportMarkdown(data.report);
-            setSources(data.sources || []);
-            setFindings(data.findings || []);
-            setReportStats(data.stats || null);
-            setJobStatus("done");
-            setProgressPercent(100);
+            applyResearchCompletionPayload(jobId, data);
             notify("Deep Research complete! Executive report ready.");
             setTimeout(() => reportCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
           } else {
@@ -683,14 +842,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
           setErrorDetail(data.error || "Deep research failed.");
           return;
         }
-        setReportMarkdown(data.result || "");
-        setSources(data.sources || []);
-        setFindings(data.findings || data.raw_findings || []);
-        setReportStats(data.stats || null);
-        if (Array.isArray(data.sub_questions) && data.sub_questions.length > 0) setPlan(data.sub_questions);
-        if (Array.isArray(data.activity_log)) mergeActivityLogs(data.activity_log);
-        setJobStatus("done");
-        setProgressPercent(100);
+        applyResearchCompletionPayload(jobId, data);
         notify("Deep Research complete! Executive report ready.");
         setTimeout(() => reportCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
       } else {
@@ -714,6 +866,33 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
     }
   };
 
+  const handleAskFollowUp = async (questionOverride?: string) => {
+    if (!activeJobId || followUpBusy) return;
+    const question = (questionOverride ?? followUpInput).trim();
+    if (!question) return;
+    setFollowUpBusy(true);
+    try {
+      const res = await fetch(`/api/research/${encodeURIComponent(activeJobId)}/followup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, model: researchModel }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data?.error || "Could not answer follow-up.");
+        return;
+      }
+      if (data?.turn) {
+        setFollowUpTurns((prev) => [...prev, data.turn]);
+        setFollowUpInput("");
+      }
+    } catch {
+      notify("Follow-up request failed.");
+    } finally {
+      setFollowUpBusy(false);
+    }
+  };
+
   const handleLoadSavedReport = async (id: string) => {
     try {
       const res = await fetch(`/api/research/detail/${id}`);
@@ -723,11 +902,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
         setActiveJobId(id);
         setQuery(data.query || "");
         setCategory(data.category || "general");
-        setPlan(data.sub_questions || []);
-        setSources(data.sources || []);
-        setFindings(data.findings || []);
-        setReportMarkdown(data.report_markdown || data.result || "");
-        setReportStats(data.stats);
+        applyResearchCompletionPayload(id, data);
         setErrorDetail(data.error || "");
         setJobStatus(data.status === "error" ? "error" : "done");
         setActiveTab("workspace");
@@ -841,6 +1016,8 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
     { id: "Google Search Grounding", name: "Google Grounding + Web" },
     { id: "Tavily Search API", name: hasTavilyKey ? "Tavily (Configured)" : "Tavily (Key Req.)" },
     { id: "Brave Search API", name: hasBraveKey ? "Brave (Configured)" : "Brave (Key Req.)" },
+    { id: "SearXNG", name: searxngUrlInput ? "SearXNG (Configured)" : "SearXNG (URL Req.)" },
+    { id: "Google CSE", name: hasGoogleCseKey ? "Google CSE (Configured)" : "Google CSE (Key Req.)" },
   ];
 
   return (
@@ -946,6 +1123,54 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                     </select>
                   </label>
                   <label className="space-y-1">
+                    <span className="text-slate-500 block">Date freshness</span>
+                    <select
+                      value={dateFreshness}
+                      onChange={(e) => setDateFreshness(e.target.value as any)}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800"
+                    >
+                      <option value="any">Any time</option>
+                      <option value="day">Past 24 hours</option>
+                      <option value="week">Past week</option>
+                      <option value="month">Past month</option>
+                      <option value="year">Past year</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-slate-500 block">Citation style</span>
+                    <select
+                      value={citationStyle}
+                      onChange={(e) => setCitationStyle(e.target.value as any)}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800"
+                    >
+                      <option value="numeric">Numeric ([1] Title)</option>
+                      <option value="apa">APA</option>
+                      <option value="chicago">Chicago</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-slate-500 block">Session time budget (sec)</span>
+                    <input
+                      type="number"
+                      min={60}
+                      max={900}
+                      value={maxTimePerSession}
+                      onChange={(e) => setMaxTimePerSession(Math.min(900, Math.max(60, Number(e.target.value) || 300)))}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800 tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-slate-500 block">Early-stop coverage (%)</span>
+                    <input
+                      type="number"
+                      min={65}
+                      max={98}
+                      value={autoStopThreshold}
+                      onChange={(e) => setAutoStopThreshold(Math.min(98, Math.max(65, Number(e.target.value) || 85)))}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800 tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1">
                     <span className="text-slate-500 block">
                       Tavily API Key {hasTavilyKey ? "(saved)" : "(optional)"}
                     </span>
@@ -969,8 +1194,57 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                       className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800"
                     />
                   </label>
+                  <label className="space-y-1">
+                    <span className="text-slate-500 block">
+                      Exa API Key {hasExaKey ? "(saved)" : "(optional)"}
+                    </span>
+                    <input
+                      type="password"
+                      value={exaKeyInput}
+                      onChange={(e) => setExaKeyInput(e.target.value)}
+                      placeholder={hasExaKey ? "Configured — enter new key to replace" : "exa-..."}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-slate-500 block">SearXNG base URL (optional)</span>
+                    <input
+                      type="url"
+                      value={searxngUrlInput}
+                      onChange={(e) => setSearxngUrlInput(e.target.value)}
+                      placeholder="https://searx.be"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-slate-500 block">Trusted domains (comma-separated)</span>
+                    <input
+                      type="text"
+                      value={domainAllowText}
+                      onChange={(e) => setDomainAllowText(e.target.value)}
+                      placeholder="arxiv.org, nature.com, github.com"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-slate-500 block">Blocked domains (comma-separated)</span>
+                    <input
+                      type="text"
+                      value={domainBlockText}
+                      onChange={(e) => setDomainBlockText(e.target.value)}
+                      placeholder="pinterest.com"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
                 </div>
-                <div className="flex justify-end">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetConfig}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-[12px] hover:bg-slate-50 cursor-pointer"
+                  >
+                    Reset defaults
+                  </button>
                   <button
                     type="button"
                     onClick={handleSaveConfig}
@@ -1181,6 +1455,19 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                     style={{ width: `${Math.max(4, progressPercent)}%` }}
                   />
                 </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500 tabular-nums">
+                  <span>{Math.max(sources.length, liveSourcesCount)} sources</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{liveReadCount} full-text read</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{Math.max(findings.length, liveFindingsCount)} claims</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{liveCoveragePct}% coverage</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{liveContradictionsCount} conflicts</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{liveGapsCount} open gaps</span>
+                </div>
                 {showLiveSynapse && (
                   <ResearchSynapse
                     query={query}
@@ -1240,6 +1527,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                     {([
                       ["visual", "Report"],
                       ["matrix", `Evidence (${findings.length})`],
+                      ["audit", `Audit (${contradictions.length + gaps.length})`],
                       ["sources", `Sources (${sources.length})`],
                       ["synapse", "Synapse"],
                       ["markdown", "Markdown"],
@@ -1248,7 +1536,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                         key={id}
                         type="button"
                         onClick={() => setReportTab(id)}
-                        className={`cursor-pointer ${
+                        className={`cursor-pointer whitespace-nowrap ${
                           reportTab === id ? "text-slate-900 font-semibold" : "text-slate-400 hover:text-slate-700"
                         }`}
                       >
@@ -1264,8 +1552,16 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                       Full screen
                     </button>
                     <button type="button" onClick={handleDownloadMarkdown} className="hover:text-slate-900 cursor-pointer">
-                      Download
+                      Download MD
                     </button>
+                    {activeJobId && (
+                      <a
+                        href={`/api/research/export/${activeJobId}?format=json`}
+                        className="hover:text-slate-900 cursor-pointer"
+                      >
+                        Export JSON
+                      </a>
+                    )}
                     <a href={reportHtmlUrl} target="_blank" rel="noopener noreferrer" className="hover:text-slate-900 cursor-pointer">
                       HTML
                     </a>
@@ -1291,7 +1587,7 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                 )}
 
                 {reportMarkdown && reportTab === "visual" && (
-                  <div className="px-4 sm:px-6 py-5 space-y-4">
+                  <div className="px-4 sm:px-6 py-5 space-y-5">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-400 tabular-nums border-b border-slate-100 pb-3">
                       <span>{reportStats?.duration_seconds || 0}s</span>
                       <span>·</span>
@@ -1307,7 +1603,101 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                         </>
                       )}
                     </div>
+
+                    {qualityScore && (
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 py-3 border-b border-slate-100 text-[12px] tabular-nums">
+                        <div>
+                          <div className="text-slate-400">Quality score</div>
+                          <div className="text-[16px] font-semibold text-slate-900 mt-0.5">{qualityScore.overall}/100</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-400">Unique domains</div>
+                          <div className="text-[16px] font-semibold text-slate-900 mt-0.5">{qualityScore.unique_domains}</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-400">Citation integrity</div>
+                          <div className="text-[16px] font-semibold text-slate-900 mt-0.5">{qualityScore.citation_integrity}%</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-400">Corroboration</div>
+                          <div className="text-[16px] font-semibold text-slate-900 mt-0.5">{qualityScore.corroboration}%</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-400">Coverage</div>
+                          <div className="text-[16px] font-semibold text-slate-900 mt-0.5">{qualityScore.coverage}%</div>
+                        </div>
+                      </div>
+                    )}
+
+                    {earlyStoppedReason && (
+                      <div className="text-[12px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2">
+                        {earlyStoppedReason}
+                      </div>
+                    )}
+
                     <FormattedMarkdownReport markdown={reportMarkdown} onJumpSource={handleJumpToSource} />
+
+                    {/* Grounded Follow-up Q&A */}
+                    <section className="pt-5 border-t border-slate-200 space-y-3">
+                      <div className="text-[12px] font-semibold text-slate-800">Follow-up on this report</div>
+
+                      {followUpTurns.length > 0 && (
+                        <div className="space-y-3">
+                          {followUpTurns.map((turn) => (
+                            <div key={turn.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                              <div className="text-[12.5px] font-semibold text-slate-900">{turn.question}</div>
+                              <div className="text-[13px] text-slate-700 leading-relaxed">
+                                <FormattedMarkdownReport markdown={turn.answer} onJumpSource={handleJumpToSource} />
+                              </div>
+                              <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                                {turn.model_used}
+                                {turn.invalid_citations_stripped > 0
+                                  ? ` · ${turn.invalid_citations_stripped} invalid citation stripped`
+                                  : ""}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {followUpQuestions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {followUpQuestions.map((fq, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              disabled={followUpBusy}
+                              onClick={() => void handleAskFollowUp(fq)}
+                              className="text-left px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-[12px] text-slate-700 cursor-pointer disabled:opacity-50"
+                            >
+                              {fq}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleAskFollowUp();
+                        }}
+                        className="flex items-center gap-2"
+                      >
+                        <input
+                          value={followUpInput}
+                          onChange={(e) => setFollowUpInput(e.target.value)}
+                          placeholder="Ask a follow-up question grounded in these sources…"
+                          className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[12.5px] text-slate-900 outline-none focus:border-slate-400"
+                        />
+                        <button
+                          type="submit"
+                          disabled={followUpBusy || !followUpInput.trim()}
+                          className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          {followUpBusy ? "Answering…" : "Ask"}
+                        </button>
+                      </form>
+                    </section>
                   </div>
                 )}
 
@@ -1403,6 +1793,110 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                   </div>
                 )}
 
+                {reportTab === "audit" && (
+                  <div className="p-4 sm:p-5 space-y-6 text-[13px]">
+                    {/* Citation Verification Audit */}
+                    <section className="space-y-2.5">
+                      <h3 className="text-[12px] font-semibold text-slate-800">Citation Verification</h3>
+                      {citationAudit ? (
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px] tabular-nums">
+                            <div>
+                              <div className="text-slate-400">Valid citations</div>
+                              <div className="font-semibold text-emerald-700 text-[15px]">{citationAudit.valid_citations}</div>
+                            </div>
+                            <div>
+                              <div className="text-slate-400">Stripped invalid</div>
+                              <div className={`font-semibold text-[15px] ${citationAudit.invalid_citations_stripped > 0 ? "text-amber-700" : "text-slate-900"}`}>
+                                {citationAudit.invalid_citations_stripped}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-400">Sources cited</div>
+                              <div className="font-semibold text-slate-900 text-[15px]">
+                                {citationAudit.unique_sources_cited}/{citationAudit.total_sources}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-400">Support rate</div>
+                              <div className="font-semibold text-slate-900 text-[15px]">{citationAudit.support_rate_pct}%</div>
+                            </div>
+                          </div>
+                          {qualityScore && qualityScore.warnings.length > 0 && (
+                            <ul className="list-disc ml-5 text-[12px] text-amber-800 space-y-1 pt-2 border-t border-slate-200">
+                              {qualityScore.warnings.map((w, idx) => (
+                                <li key={idx}>{w}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="text-[12px] text-slate-500">No audit data recorded for this report.</div>
+                      )}
+                    </section>
+
+                    {/* Contradictions */}
+                    <section className="space-y-2.5">
+                      <h3 className="text-[12px] font-semibold text-slate-800">
+                        Contradictions Detected ({contradictions.length})
+                      </h3>
+                      {contradictions.length === 0 ? (
+                        <div className="text-[12px] text-slate-500">No direct contradictions were flagged across retrieved sources.</div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {contradictions.map((c, idx) => (
+                            <div key={idx} className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 space-y-1.5 text-[12.5px]">
+                              <div className="font-semibold text-slate-900">{c.topic}</div>
+                              <div className="text-slate-700"><span className="font-medium text-slate-900">View A:</span> {c.side_a}</div>
+                              <div className="text-slate-700"><span className="font-medium text-slate-900">View B:</span> {c.side_b}</div>
+                              {c.resolution_note && (
+                                <div className="text-[12px] text-slate-600 pt-1 border-t border-amber-200/70">{c.resolution_note}</div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Open Knowledge Gaps */}
+                    <section className="space-y-2">
+                      <h3 className="text-[12px] font-semibold text-slate-800">
+                        Open Knowledge Gaps ({gaps.length})
+                      </h3>
+                      {gaps.length === 0 ? (
+                        <div className="text-[12px] text-slate-500">No major open gaps flagged.</div>
+                      ) : (
+                        <ul className="list-disc ml-5 text-[12.5px] text-slate-700 space-y-1.5">
+                          {gaps.map((g, idx) => (
+                            <li key={idx}>{g}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+
+                    {/* Round-by-Round Coverage Progression */}
+                    {coverageHistory.length > 0 && (
+                      <section className="space-y-2">
+                        <h3 className="text-[12px] font-semibold text-slate-800">Coverage Progression</h3>
+                        <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+                          {coverageHistory.map((snap, idx) => (
+                            <div key={idx} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-[12px]">
+                              <div className="min-w-0">
+                                <span className="font-semibold text-slate-900 tabular-nums">Round {snap.round}</span>
+                                <span className="text-slate-300 mx-1.5" aria-hidden="true">·</span>
+                                <span className="text-slate-600">{snap.note}</span>
+                              </div>
+                              <div className="text-slate-500 font-mono tabular-nums whitespace-nowrap shrink-0">
+                                {snap.coverage}% · +{snap.new_sources} src
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                )}
+
                 {reportTab === "sources" && (
                   <div>
                     <div className="px-4 py-3 border-b border-slate-100">
@@ -1443,6 +1937,18 @@ export const DeepResearchView: React.FC<DeepResearchViewProps> = ({
                               </p>
                               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                                 <span>{s.domain || "web"}</span>
+                                {s.source_tier && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="capitalize">{s.source_tier}</span>
+                                  </>
+                                )}
+                                {s.read_full_page && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="text-emerald-700 font-medium">Full text read</span>
+                                  </>
+                                )}
                                 {s.provider && (
                                   <>
                                     <span>·</span>

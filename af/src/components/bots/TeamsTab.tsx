@@ -6,11 +6,14 @@ import type {
   BotTeamMember,
   BotTeamMode,
   BotTeamRunRecord,
+  BotToolMeta,
 } from "../../shared/botTypes";
+import { ToolAssignmentPicker } from "./ToolAssignmentPicker";
 
 interface TeamsTabProps {
   bots: BotProfile[];
   teams: BotTeam[];
+  tools: BotToolMeta[];
   onRefresh: () => Promise<void>;
   onOpenGroupChat: (roomId: string) => void;
   notify: (msg: string) => void;
@@ -137,6 +140,7 @@ function formatRelativeTime(iso?: string) {
 export const BotTeamsTab: React.FC<TeamsTabProps> = ({
   bots,
   teams,
+  tools,
   onRefresh,
   onOpenGroupChat,
   notify,
@@ -151,6 +155,10 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
   const [modeDraft, setModeDraft] = useState<BotTeamMode>("sequential");
   const [membersDraft, setMembersDraft] = useState<BotTeamMember[]>([]);
   const [leadBotDraft, setLeadBotDraft] = useState("");
+  const [restrictToolsDraft, setRestrictToolsDraft] = useState(false);
+  const [allowedToolsDraft, setAllowedToolsDraft] = useState<string[]>([]);
+  const [suggestBusy, setSuggestBusy] = useState(false);
+  const [suggestNote, setSuggestNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -197,6 +205,9 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
     setModeDraft("sequential");
     setMembersDraft(initialMembers);
     setLeadBotDraft(initialMembers[0]?.botId || "");
+    setRestrictToolsDraft(false);
+    setAllowedToolsDraft(tools.map((t) => t.id));
+    setSuggestNote(null);
     setFormError(null);
     setEditorOpen(true);
   };
@@ -223,6 +234,9 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
     setModeDraft(bp.mode);
     setMembersDraft(members);
     setLeadBotDraft(lead);
+    setRestrictToolsDraft(false);
+    setAllowedToolsDraft(tools.map((t) => t.id));
+    setSuggestNote(null);
     setFormError(null);
     setEditorOpen(true);
   };
@@ -241,8 +255,51 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
         ? team.leadBotId
         : validMembers[0]?.botId || ""
     );
+    const hasRestricted = Array.isArray(team.allowedTools);
+    setRestrictToolsDraft(hasRestricted);
+    setAllowedToolsDraft(
+      hasRestricted ? team.allowedTools! : tools.map((t) => t.id)
+    );
+    setSuggestNote(null);
     setFormError(null);
     setEditorOpen(true);
+  };
+
+  const handleAutoPickTeamTools = async () => {
+    setSuggestBusy(true);
+    setSuggestNote(null);
+    try {
+      const res = await botsApi.recommendTeamCapabilities({
+        name: nameDraft.trim(),
+        taskFocus: focusDraft.trim(),
+        missionPrompt: missionDraft.trim(),
+        memberBotIds: membersDraft.map((m) => m.botId),
+      });
+      const rec = res.recommendation;
+      setRestrictToolsDraft(true);
+      setAllowedToolsDraft(rec.allowedTools);
+      if (membersDraft.length === 0 && rec.recommendedBotIds.length > 0) {
+        const picked = rec.recommendedBotIds
+          .map((id) => botMap.get(id))
+          .filter((b): b is BotProfile => Boolean(b))
+          .map((b) => ({
+            botId: b.id,
+            role: rec.memberRoles[b.id] || b.role || "Specialist",
+          }));
+        setMembersDraft(picked);
+        if (rec.recommendedLeadBotId) setLeadBotDraft(rec.recommendedLeadBotId);
+      }
+      if (!editingTeamId) {
+        setModeDraft(rec.mode);
+      }
+      setSuggestNote(
+        `Matched ${rec.allowedTools.length} tools for ${rec.domainLabel} · ${rec.mode} mode.`
+      );
+    } catch (err: any) {
+      notify(err?.message || "Could not suggest team tools");
+    } finally {
+      setSuggestBusy(false);
+    }
   };
 
   const toggleMember = (bot: BotProfile) => {
@@ -306,6 +363,7 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
           botId: m.botId,
           role: m.role.trim() || botMap.get(m.botId)?.role || "Specialist",
         })),
+        allowedTools: restrictToolsDraft ? allowedToolsDraft : null,
       };
       if (editingTeamId) {
         await botsApi.updateTeam(editingTeamId, payload);
@@ -495,6 +553,12 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
                   <span className="text-slate-300">·</span>
                   <span className="tabular-nums">{team.runCount} runs</span>
                   <span className="text-slate-300">·</span>
+                  <span className="tabular-nums">
+                    {Array.isArray(team.allowedTools)
+                      ? `${team.allowedTools.length} team tools`
+                      : "All member tools"}
+                  </span>
+                  <span className="text-slate-300">·</span>
                   <span className={statusInfo.cls}>{statusInfo.label}</span>
                 </div>
 
@@ -514,8 +578,25 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
                               {idx + 1}.
                             </span>
                           )}
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              backgroundColor:
+                                bot.status === "paused"
+                                  ? "#94a3b8"
+                                  : bot.identity?.accentColor || "#475569",
+                            }}
+                          />
                           <span className="text-[14px] shrink-0">{bot.emoji}</span>
                           <span className="font-medium text-slate-900 truncate">{bot.name}</span>
+                          <span className="text-[11px] font-mono text-slate-400 hidden sm:inline shrink-0">
+                            @{bot.identity?.handle || bot.id}
+                          </span>
+                          {bot.status === "paused" && (
+                            <span className="text-[11px] font-medium text-amber-700 shrink-0">
+                              Paused
+                            </span>
+                          )}
                           {isLead && (
                             <span className="text-[11px] font-medium text-slate-500 shrink-0">
                               Lead
@@ -889,6 +970,79 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Team Tool Boundary */}
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <label className="block text-[12px] font-medium text-slate-700">
+                      Team tools
+                    </label>
+                    <p className="text-[11.5px] text-slate-500">
+                      Optionally cap which tools members can use during this team&apos;s missions.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAutoPickTeamTools}
+                    disabled={suggestBusy}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {suggestBusy ? "Matching…" : "Auto-pick for task"}
+                  </button>
+                </div>
+                {suggestNote && (
+                  <p className="text-[11.5px] text-slate-600">{suggestNote}</p>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setRestrictToolsDraft(false)}
+                    className={`p-2.5 rounded-lg border text-left cursor-pointer transition-colors ${
+                      !restrictToolsDraft
+                        ? "border-slate-900 bg-slate-50"
+                        : "border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    <p className="text-[12.5px] font-semibold text-slate-900">
+                      Use each member&apos;s tools
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 mt-0.5">
+                      Each bot keeps its own assigned tool list.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRestrictToolsDraft(true);
+                      if (allowedToolsDraft.length === 0 && !editingTeamId) {
+                        setAllowedToolsDraft(tools.map((t) => t.id));
+                      }
+                    }}
+                    className={`p-2.5 rounded-lg border text-left cursor-pointer transition-colors ${
+                      restrictToolsDraft
+                        ? "border-slate-900 bg-slate-50"
+                        : "border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    <p className="text-[12.5px] font-semibold text-slate-900">
+                      Restrict team tools
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 mt-0.5">
+                      Only tools assigned to both the bot and team can run.
+                    </p>
+                  </button>
+                </div>
+                {restrictToolsDraft && (
+                  <ToolAssignmentPicker
+                    tools={tools}
+                    selectedToolIds={allowedToolsDraft}
+                    onChange={setAllowedToolsDraft}
+                    emptyWarning="No team tools enabled — team missions will be text only."
+                    maxHeightClass="max-h-56"
+                  />
+                )}
+              </div>
             </div>
 
             <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2 shrink-0">
@@ -930,11 +1084,14 @@ export const BotTeamsTab: React.FC<TeamsTabProps> = ({
                   <h3 className="text-[15px] font-semibold text-slate-900 truncate">
                     {runnerTeam.name}
                   </h3>
-                  <p className="text-[12px] text-slate-500 truncate">
+                  <p className="text-[12px] text-slate-500 truncate tabular-nums">
                     {runnerTeam.mode === "sequential"
                       ? "Sequential handoff"
                       : "Roundtable + lead synthesis"}{" "}
-                    · {runnerTeam.members.length} bots
+                    · {runnerTeam.members.length} bots ·{" "}
+                    {Array.isArray(runnerTeam.allowedTools)
+                      ? `${runnerTeam.allowedTools.length} team tools`
+                      : "All member tools"}
                   </p>
                 </div>
               </div>

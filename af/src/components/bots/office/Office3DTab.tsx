@@ -25,6 +25,7 @@ import {
   findOfficePath,
   getBotAccentColor,
   getDeskSlots,
+  getOrderedBots,
   getStandupSeat,
   resolveBotActivity,
   resolveLightingMood,
@@ -65,7 +66,11 @@ export type OfficeNavigateTarget =
   | "routines"
   | "approvals"
   | "skills"
-  | "mcp";
+  | "mcp"
+  | "research"
+  | "brainstorm"
+  | "terminal"
+  | "design";
 
 type SelectedObject = FloorplanSelection;
 
@@ -233,6 +238,7 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
   } | null>(null);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const lightingRigRef = useRef<OfficeLightingRig | null>(null);
   const sceneHandlesRef = useRef<OfficeSceneHandles | null>(null);
   const sharedBotAssetsRef = useRef<SharedBotAssets | null>(null);
@@ -281,6 +287,13 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
   const [quickPrompt, setQuickPrompt] = useState("");
   const [quickReply, setQuickReply] = useState<string | null>(null);
   const [approvalIndex, setApprovalIndex] = useState(0);
+  const [autoApprove, setAutoApprove] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("agentforge_auto_approve") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [brainQuery, setBrainQuery] = useState("");
   const [cardColumn, setCardColumn] = useState<Exclude<KanbanColumn, "running">>("backlog");
   const [cardAssignee, setCardAssignee] = useState<string>("");
@@ -289,6 +302,7 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
   const [gymPrompt, setGymPrompt] = useState("");
   const [gymReply, setGymReply] = useState<string | null>(null);
   const [janitorReport, setJanitorReport] = useState<JanitorBotReport[]>([]);
+  const [roomBotId, setRoomBotId] = useState<string>(snapshot.bots[0]?.id || "");
 
   // Layout editor draft state
   const activeLayout = useMemo(() => {
@@ -349,7 +363,8 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
   useEffect(() => {
     if (!gymSkillId && snapshot.skills[0]) setGymSkillId(snapshot.skills[0].id);
     if (!gymBotId && snapshot.bots[0]) setGymBotId(snapshot.bots[0].id);
-  }, [snapshot.skills, snapshot.bots, gymSkillId, gymBotId]);
+    if (!roomBotId && snapshot.bots[0]) setRoomBotId(snapshot.bots[0].id);
+  }, [snapshot.skills, snapshot.bots, gymSkillId, gymBotId, roomBotId]);
 
   // Load initial Janitor report
   const refreshJanitor = useCallback(async () => {
@@ -391,6 +406,43 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
       setApprovalIndex(pendingApprovals.length - 1);
     }
   }, [approvalIndex, pendingApprovals.length]);
+
+  // Synchronize dynamic 3D Approvals screen texture whenever pending approvals or auto-approve toggle changes
+  useEffect(() => {
+    const handles = sceneHandlesRef.current;
+    if (!handles) return;
+    const activeItem = pendingApprovals[approvalIndex] || pendingApprovals[0];
+    handles.updateApprovalsBadge(
+      pendingApprovals.length,
+      autoApprove,
+      activeItem?.summary || "",
+      activeItem?.botName || "",
+      activeItem?.toolName || ""
+    );
+  }, [autoApprove, pendingApprovals, approvalIndex]);
+
+  // Autonomous approvals loop: when autoApprove is active, automatically approve incoming pending requests
+  useEffect(() => {
+    if (!autoApprove || pendingApprovals.length === 0 || busyAction) return;
+    let cancelled = false;
+    const executeAutoApprovals = async () => {
+      for (const req of pendingApprovals) {
+        if (cancelled) break;
+        try {
+          await botsApi.decideApproval(req.id, "approved", "Auto-approved by policy toggle");
+        } catch (err) {
+          console.error("Auto-approval failed for request", req.id, err);
+        }
+      }
+      if (!cancelled) {
+        void onRefresh();
+      }
+    };
+    void executeAutoApprovals();
+    return () => {
+      cancelled = true;
+    };
+  }, [autoApprove, pendingApprovals, busyAction, onRefresh]);
 
   const focusPreset = useCallback((id: CameraPresetId) => {
     const preset = CAMERA_PRESETS.find((p) => p.id === id);
@@ -463,16 +515,29 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
       const sharedAssets = sharedBotAssetsRef.current;
       if (!handles || !botsGroup || !sharedAssets) return;
 
-      const slots = getDeskSlots(snap.bots.length, pods);
+      const orderedBots = getOrderedBots(snap.bots);
+      const slots = getDeskSlots(orderedBots.length, pods);
       walkGridRef.current = buildWalkabilityGrid(slots);
-      handles.syncDesksForBots(snap.bots, slots);
+      handles.syncDesksForBots(orderedBots, slots);
       handles.applyPodPositions(slots);
       handles.updateKanban(snap.kanban, snap.bots);
       handles.updateBrainArchive(snap.brain);
       handles.updateStandupScreen(snap);
+      handles.updateResearchBoard(snap.brain.length);
+      handles.updateDevBoard(
+        snap.kanban.filter((k) => k.column === "running").length,
+        snap.kanban.filter((k) => k.column === "queued").length
+      );
       handles.updateMcpStatus(snap.mcpStatus.healthy, snap.mcpStatus.activeConcurrent);
-      const pendingCount = snap.approvals.filter((a) => a.status === "pending").length;
-      handles.updateApprovalsBadge(pendingCount);
+      const pendingItems = snap.approvals.filter((a) => a.status === "pending");
+      const activePending = pendingItems[approvalIndex] || pendingItems[0];
+      handles.updateApprovalsBadge(
+        pendingItems.length,
+        autoApprove,
+        activePending?.summary || "",
+        activePending?.botName || "",
+        activePending?.toolName || ""
+      );
       handles.updateJanitorBadge(residualCount);
 
       const gymActive = snap.bots.some(
@@ -494,12 +559,16 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
       let mcpIdx = 0;
       let brainIdx = 0;
       let gymIdx = 0;
+      let resIdx = 0;
+      let bsIdx = 0;
+      let devIdx = 0;
       const standupBots = snap.bots.filter(
         (b) => resolveBotActivity(b, snap, isStandup, ephMap[b.id]).state === "standup"
       );
 
-      snap.bots.forEach((bot, idx) => {
-        const slot = slots[idx % slots.length];
+      orderedBots.forEach((bot, idx) => {
+        const isManager = idx === 0;
+        const slot = slots[isManager ? 0 : (idx % slots.length)];
         let rig = rigsRef.current.get(bot.id);
         if (!rig) {
           const accent = getBotAccentColor(bot, idx);
@@ -521,7 +590,16 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
         rig.reason = activity.reason;
         rig.taskTitle = activity.taskTitle;
 
-        if (activity.state === "approval") {
+        if (isManager) {
+          rig.seated = true;
+          rig.wanderMode = "desk";
+          const mgrSlot = slots[0];
+          routeRigTo(rig, { x: mgrSlot.seatOffset.x, z: mgrSlot.seatOffset.z });
+          rig.targetFacing = mgrSlot.facingAngle;
+          rig.state = activity.state === "approval" ? "approval" : "working";
+          rig.reason = activity.state === "approval" ? activity.reason : "Managing task delegation & orchestrating workflows";
+          if (activity.taskTitle) rig.taskTitle = activity.taskTitle;
+        } else if (activity.state === "approval") {
           const spot =
             ZONE_POSITIONS.approvalSpots[approvalIdx++ % ZONE_POSITIONS.approvalSpots.length];
           rig.seated = false;
@@ -565,6 +643,24 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
           rig.targetFacing = -Math.PI / 2;
         } else if (activity.state === "mcp_sync") {
           const spot = ZONE_POSITIONS.mcpSpots[mcpIdx++ % ZONE_POSITIONS.mcpSpots.length];
+          rig.seated = false;
+          routeRigTo(rig, spot);
+          rig.targetFacing = Math.PI / 2;
+        } else if (activity.state === "deep_research") {
+          const spot =
+            ZONE_POSITIONS.researchSpots[resIdx++ % ZONE_POSITIONS.researchSpots.length];
+          rig.seated = false;
+          routeRigTo(rig, spot);
+          rig.targetFacing = Math.PI / 2;
+        } else if (activity.state === "brainstorming") {
+          const spot =
+            ZONE_POSITIONS.brainstormSpots[bsIdx++ % ZONE_POSITIONS.brainstormSpots.length];
+          rig.seated = false;
+          routeRigTo(rig, spot);
+          rig.targetFacing = Math.PI / 2;
+        } else if (activity.state === "development") {
+          const spot =
+            ZONE_POSITIONS.developmentSpots[devIdx++ % ZONE_POSITIONS.developmentSpots.length];
           rig.seated = false;
           routeRigTo(rig, spot);
           rig.targetFacing = Math.PI / 2;
@@ -876,6 +972,7 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setSize(mount.clientWidth || 800, mount.clientHeight || 520);
     mount.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -908,7 +1005,7 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
     controls.minDistance = 5.5;
-    controls.maxDistance = 34;
+    controls.maxDistance = 46;
     controls.maxPolarAngle = Math.PI / 2.08;
     controls.minPolarAngle = 0.18;
     controls.update();
@@ -930,7 +1027,7 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
       snapshotRef.current.bots.length,
       activePodsRef.current
     );
-    const handles = buildOfficeArchitecture(initialSlots, maxAniso);
+    const handles = buildOfficeArchitecture(initialSlots, maxAniso, snapshotRef.current.teams || []);
     scene.add(handles.root);
     sceneHandlesRef.current = handles;
 
@@ -1038,7 +1135,10 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
         hitData.kind === "approvals" ||
         hitData.kind === "mcp" ||
         hitData.kind === "gym" ||
-        hitData.kind === "janitor"
+        hitData.kind === "janitor" ||
+        hitData.kind === "research" ||
+        hitData.kind === "brainstorm" ||
+        hitData.kind === "development"
       ) {
         setSelected({ kind: hitData.kind });
         setDockOpen(true);
@@ -1333,6 +1433,7 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
         mount.removeChild(renderer.domElement);
       }
       sceneRef.current = null;
+      rendererRef.current = null;
       lightingRigRef.current = null;
       sceneHandlesRef.current = null;
       sharedBotAssetsRef.current = null;
@@ -1352,6 +1453,24 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
   useEffect(() => {
     sceneHandlesRef.current?.applyStudioTheme(effectiveTheme);
   }, [effectiveTheme]);
+
+  // Rebuild office architecture when teams change (adding new team rooms or second story)
+  useEffect(() => {
+    if (!sceneRef.current || !rendererRef.current) return;
+    const handles = sceneHandlesRef.current;
+    if (handles && handles.root) {
+      sceneRef.current.remove(handles.root);
+    }
+    const slots = getDeskSlots(snapshot.bots.length, effectivePods);
+    const maxAniso = rendererRef.current.capabilities.getMaxAnisotropy();
+    const newHandles = buildOfficeArchitecture(slots, maxAniso, snapshot.teams || []);
+    sceneRef.current.add(newHandles.root);
+    sceneHandlesRef.current = newHandles;
+    newHandles.applyStudioTheme(effectiveTheme);
+    if (lightingRigRef.current && sceneRef.current) {
+      newHandles.applyLightingMood(resolveLightingMood(prefs.lightingMode), sceneRef.current, lightingRigRef.current);
+    }
+  }, [snapshot.teams?.length, effectiveTheme, effectivePods, prefs.lightingMode]);
 
   // Apply edit-layout snap grid visibility
   useEffect(() => {
@@ -1494,6 +1613,53 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
     }
   };
 
+  const handleApproveAll = async () => {
+    if (pendingApprovals.length === 0) return;
+    setBusyAction(true);
+    try {
+      for (const item of pendingApprovals) {
+        await botsApi.decideApproval(item.id, "approved", "Bulk-approved from approvals screen");
+      }
+      notify(`Approved ${pendingApprovals.length} action request${pendingApprovals.length > 1 ? "s" : ""}`);
+      await onRefresh();
+    } catch (err: any) {
+      notify(err?.message || "Failed to approve all requests");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const toggleAutoApprove = useCallback(
+    async (nextVal: boolean) => {
+      setAutoApprove(nextVal);
+      try {
+        window.localStorage.setItem("agentforge_auto_approve", nextVal ? "true" : "false");
+      } catch {
+        // ignore storage errors
+      }
+      if (nextVal) {
+        notify("Auto-approval enabled: Bot actions will run without waiting for authorization.");
+        if (pendingApprovals.length > 0) {
+          setBusyAction(true);
+          try {
+            for (const item of pendingApprovals) {
+              await botsApi.decideApproval(item.id, "approved", "Auto-approved by policy toggle");
+            }
+            notify(`Auto-approved ${pendingApprovals.length} pending request${pendingApprovals.length > 1 ? "s" : ""}`);
+            await onRefresh();
+          } catch (err: any) {
+            notify(err?.message || "Failed to auto-approve requests");
+          } finally {
+            setBusyAction(false);
+          }
+        }
+      } else {
+        notify("Auto-approval disabled: Manual human review required for each action.");
+      }
+    },
+    [notify, onRefresh, pendingApprovals]
+  );
+
   const handleRunGymFork = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!gymSkillId || !gymBotId || !gymPrompt.trim()) return;
@@ -1527,6 +1693,30 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const handleSendBotToRoom = (
+    state: "deep_research" | "brainstorming" | "development",
+    label: string
+  ) => {
+    const bot = snapshot.bots.find((b) => b.id === roomBotId) || snapshot.bots[0];
+    if (!bot) return;
+    const now = Date.now();
+    ephemeralRef.current = {
+      ...ephemeralRef.current,
+      [bot.id]: {
+        state,
+        reason: `Sent to ${label}`,
+        expiresAt: now + 90_000,
+      },
+    };
+    setEphemeralStates({ ...ephemeralRef.current });
+    bubblesRef.current = {
+      ...bubblesRef.current,
+      [bot.id]: { text: `Heading to ${label}`, expiresAt: now + 5000 },
+    };
+    setBubbles({ ...bubblesRef.current });
+    notify(`${bot.name} heading to ${label}`);
   };
 
   // Layout Editor helpers
@@ -1690,7 +1880,7 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
 
       {/* Minimal Top-Left Unboxed Spec Summary */}
       <div
-        className={`absolute top-3 left-3 z-10 pointer-events-none border rounded-lg px-3 py-1.5 text-[11.5px] ${
+        className={`absolute top-3 left-3 z-10 border rounded-lg px-3 py-1.5 text-[11.5px] flex items-center gap-1.5 shadow-sm ${
           nightTone
             ? "bg-slate-900/90 border-slate-700 text-slate-200"
             : "bg-white/92 border-slate-200 text-slate-700"
@@ -1699,27 +1889,58 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
         <span className={`font-semibold ${nightTone ? "text-white" : "text-slate-900"}`}>
           Office
         </span>
-        <span className="mx-1.5 opacity-40">·</span>
+        <span className="opacity-40">·</span>
         <span className="font-mono tabular-nums">{snapshot.bots.length}</span> bots
-        <span className="mx-1.5 opacity-40">·</span>
+        <span className="opacity-40">·</span>
         <span className="font-mono tabular-nums">{counts.queued}</span> queued
-        <span className="mx-1.5 opacity-40">·</span>
-        <span className="font-mono tabular-nums">{pendingApprovals.length}</span> approvals
+        <span className="opacity-40">·</span>
+        <button
+          type="button"
+          onClick={() => {
+            setSelected({ kind: "approvals" });
+            focusPreset("approvals");
+            setDockOpen(true);
+          }}
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+            pendingApprovals.length > 0
+              ? "bg-amber-100 text-amber-900 font-semibold hover:bg-amber-200"
+              : autoApprove
+              ? "bg-emerald-100 text-emerald-900 hover:bg-emerald-200"
+              : "hover:bg-slate-100"
+          }`}
+          title="Click to open Approvals Screen & Governance toggle"
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              pendingApprovals.length > 0
+                ? "bg-amber-500 animate-pulse"
+                : autoApprove
+                ? "bg-emerald-500"
+                : "bg-slate-400"
+            }`}
+          />
+          <span className="font-mono tabular-nums">{pendingApprovals.length}</span> approvals
+          {autoApprove && (
+            <span className="text-[9.5px] font-bold text-emerald-700 uppercase tracking-wider ml-0.5">
+              AUTO
+            </span>
+          )}
+        </button>
         {isPaused && (
           <>
-            <span className="mx-1.5 opacity-40">·</span>
+            <span className="opacity-40">·</span>
             <span className="font-semibold text-rose-600">Paused</span>
           </>
         )}
         {!sseLive && (
           <>
-            <span className="mx-1.5 opacity-40">·</span>
+            <span className="opacity-40">·</span>
             <span className="text-amber-600">Sync poll</span>
           </>
         )}
         {!webglSupported && (
           <>
-            <span className="mx-1.5 opacity-40">·</span>
+            <span className="opacity-40">·</span>
             <span className="text-slate-500">2D fallback</span>
           </>
         )}
@@ -2186,84 +2407,211 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
                 )}
 
                 {selected.kind === "approvals" && (
-                  <div className="space-y-2 text-[12px]">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0 text-slate-700">
-                        <span className="font-semibold text-slate-900">Approvals</span>
-                        <span className="mx-1.5 text-slate-300">·</span>
-                        {activeApproval
-                          ? `${approvalIndex + 1}/${pendingApprovals.length} · ${activeApproval.botName}: ${activeApproval.summary}`
-                          : "No pending requests"}
+                  <div className="space-y-3 text-[12px]">
+                    {/* Top Command Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-slate-200">
+                      <div className="flex items-center gap-2">
+                        <span className="flex items-center justify-center w-6 h-6 rounded-md bg-amber-500/10 text-amber-600 font-bold text-[13px]">
+                          🛡️
+                        </span>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-slate-900 text-[13px]">
+                              Governance & Approvals Screen
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                autoApprove
+                                  ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                  : pendingApprovals.length > 0
+                                  ? "bg-amber-100 text-amber-800 border border-amber-300 animate-pulse"
+                                  : "bg-slate-100 text-slate-600 border border-slate-200"
+                              }`}
+                            >
+                              {autoApprove ? "⚡ Auto-Approve Policy ON" : "● Manual Review Mode"}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 leading-tight">
+                            Live 3D office display station · Authorize sensitive agent actions & tool execution
+                          </p>
+                        </div>
                       </div>
+
+                      {/* Header Actions */}
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {pendingApprovals.length > 1 && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setApprovalIndex((i) =>
-                                  i === 0 ? pendingApprovals.length - 1 : i - 1
-                                )
-                              }
-                              className="px-2 py-1 rounded border border-slate-200 bg-white text-[11.5px] cursor-pointer"
-                            >
-                              Prev
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setApprovalIndex((i) => (i + 1) % pendingApprovals.length)
-                              }
-                              className="px-2 py-1 rounded border border-slate-200 bg-white text-[11.5px] cursor-pointer"
-                            >
-                              Next
-                            </button>
-                          </>
-                        )}
-                        {activeApproval && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() =>
-                                void handleQuickApproval(activeApproval.id, "approved")
-                              }
-                              className="px-2.5 py-1 rounded-md bg-emerald-700 text-white text-[11.5px] font-medium cursor-pointer"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() =>
-                                void handleQuickApproval(activeApproval.id, "denied")
-                              }
-                              className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 text-rose-700 text-[11.5px] font-medium cursor-pointer"
-                            >
-                              Deny
-                            </button>
-                          </>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => focusPreset("approvals")}
+                          className="px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          title="Center camera on the 3D Approvals Station screen"
+                        >
+                          Focus 3D Screen
+                        </button>
                         <button
                           type="button"
                           onClick={() => onNavigateTab("approvals")}
-                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-[11.5px] font-medium text-slate-700 cursor-pointer"
+                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
-                          Open All
+                          Full Approvals Tab
                         </button>
                         <button
                           type="button"
                           onClick={() => setSelected(null)}
-                          className="px-2 py-1 text-[11.5px] text-slate-500 hover:text-slate-900 cursor-pointer"
+                          className="px-2 py-1 text-[11.5px] text-slate-400 hover:text-slate-800 cursor-pointer"
                         >
                           Close
                         </button>
                       </div>
                     </div>
-                    {activeApproval && (
-                      <pre className="max-h-24 overflow-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[10.5px] text-slate-700 font-mono whitespace-pre-wrap">
-                        {`${activeApproval.toolName} · ${truncateArgsPreview(activeApproval.args)}`}
-                      </pre>
+
+                    {/* Policy Mode Switch & Bulk Actions Strip */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="flex items-center gap-3">
+                        {/* Interactive Toggle Switch */}
+                        <button
+                          type="button"
+                          onClick={() => void toggleAutoApprove(!autoApprove)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            autoApprove ? "bg-emerald-600" : "bg-slate-300"
+                          }`}
+                          role="switch"
+                          aria-checked={autoApprove}
+                          title={autoApprove ? "Click to require manual approvals" : "Click to enable autonomous approvals"}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                              autoApprove ? "translate-x-5" : "translate-x-0"
+                            }`}
+                          />
+                        </button>
+                        <div>
+                          <div className="flex items-center gap-1.5 font-medium text-slate-800 text-[11.5px]">
+                            <span>Approve automatically</span>
+                            <span className={`text-[10.5px] font-semibold ${autoApprove ? "text-emerald-700" : "text-slate-500"}`}>
+                              ({autoApprove ? "Active" : "Disabled"})
+                            </span>
+                          </div>
+                          <p className="text-[10.5px] text-slate-500">
+                            {autoApprove
+                              ? "Requests are approved immediately without pausing bots."
+                              : "Bots pause at their desks until each tool request is confirmed."}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Bulk actions */}
+                      <div className="flex items-center gap-1.5">
+                        {pendingApprovals.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleApproveAll()}
+                            className="px-3 py-1 rounded-md bg-emerald-600 text-white font-medium text-[11.5px] hover:bg-emerald-700 disabled:opacity-50 cursor-pointer transition-colors shadow-sm"
+                          >
+                            ✓ Approve All ({pendingApprovals.length})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Current Pending Item or Clear Zero-State */}
+                    {activeApproval ? (
+                      <div className="rounded-lg border border-amber-200/80 bg-amber-50/40 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-semibold text-[11px]">
+                              {activeApproval.botName}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-mono text-[11px] border border-amber-200">
+                              tool: {activeApproval.toolName}
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              Request {approvalIndex + 1} of {pendingApprovals.length}
+                            </span>
+                          </div>
+
+                          {/* Individual Item Action Buttons */}
+                          <div className="flex items-center gap-1.5">
+                            {pendingApprovals.length > 1 && (
+                              <div className="flex items-center border border-slate-200 rounded-md bg-white overflow-hidden text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setApprovalIndex((i) =>
+                                      i === 0 ? pendingApprovals.length - 1 : i - 1
+                                    )
+                                  }
+                                  className="px-2 py-1 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                                  title="Previous request"
+                                >
+                                  Prev
+                                </button>
+                                <span className="px-1 text-slate-300">|</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setApprovalIndex((i) => (i + 1) % pendingApprovals.length)
+                                  }
+                                  className="px-2 py-1 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                                  title="Next request"
+                                >
+                                  Next
+                                </button>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleQuickApproval(activeApproval.id, "approved")}
+                              className="px-3 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11.5px] font-semibold disabled:opacity-50 cursor-pointer transition-colors"
+                            >
+                              ✓ Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleQuickApproval(activeApproval.id, "denied")}
+                              className="px-3 py-1 rounded-md border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11.5px] font-medium disabled:opacity-50 cursor-pointer transition-colors"
+                            >
+                              ✕ Deny
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Summary & Args */}
+                        <div className="text-[12px] font-medium text-slate-800 bg-white/80 p-2 rounded border border-amber-200/50">
+                          {activeApproval.summary}
+                        </div>
+                        <pre className="max-h-32 overflow-auto rounded-lg border border-slate-200 bg-slate-900 text-slate-100 p-2.5 text-[10.5px] font-mono whitespace-pre-wrap leading-relaxed">
+                          {truncateArgsPreview(activeApproval.args)}
+                        </pre>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between p-3.5 rounded-lg border border-emerald-200 bg-emerald-50/50">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex items-center justify-center w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[14px]">
+                            ✓
+                          </span>
+                          <div>
+                            <div className="font-semibold text-emerald-950 text-[12px]">
+                              Governance Queue Clear · No Actions Waiting
+                            </div>
+                            <div className="text-[11px] text-emerald-800/80">
+                              {autoApprove
+                                ? "Auto-approve toggle is active — future bot tool calls will proceed without pausing."
+                                : "Manual review mode is standing by — any protected bot tool calls will appear on screen."}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab("approvals")}
+                          className="px-2.5 py-1 rounded-md border border-emerald-300 bg-white text-emerald-800 text-[11px] font-medium hover:bg-emerald-50 cursor-pointer shrink-0"
+                        >
+                          View Approval History
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -2517,6 +2865,180 @@ export const Office3DTab: React.FC<Office3DTabProps> = ({
                         className="px-2 py-1 text-[11.5px] text-slate-500 hover:text-slate-900 cursor-pointer"
                       >
                         Close
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selected.kind === "research" && (
+                  <div className="space-y-2 text-[12px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-slate-700">
+                        <span className="font-semibold text-teal-800">Research Room</span>
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span className="font-mono tabular-nums">{snapshot.brain.length}</span> notes
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        Citations & evidence synthesis
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab("research")}
+                          className="px-2.5 py-1 rounded-md bg-teal-700 text-white text-[11.5px] font-medium cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Open Research
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab("brain")}
+                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-[11.5px] font-medium text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Brain
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelected(null)}
+                          className="px-2 py-1 text-[11.5px] text-slate-500 hover:text-slate-900 cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={roomBotId}
+                        onChange={(e) => setRoomBotId(e.target.value)}
+                        className="px-2 py-1 rounded-md border border-slate-200 bg-white text-[11.5px]"
+                      >
+                        {snapshot.bots.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!snapshot.bots.length}
+                        onClick={() => handleSendBotToRoom("deep_research", "Research Room")}
+                        className="px-2.5 py-1 rounded-md bg-slate-900 text-white text-[11.5px] font-medium disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Send bot
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selected.kind === "brainstorm" && (
+                  <div className="space-y-2 text-[12px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-slate-700">
+                        <span className="font-semibold text-indigo-800">Brainstorming Lounge</span>
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span className="font-mono tabular-nums">{snapshot.groupChats.length}</span> rooms
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        Ideation, clustering & architecture
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab("brainstorm")}
+                          className="px-2.5 py-1 rounded-md bg-indigo-600 text-white text-[11.5px] font-medium cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Open Brainstorm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab("groups")}
+                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-[11.5px] font-medium text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Group Chat
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelected(null)}
+                          className="px-2 py-1 text-[11.5px] text-slate-500 hover:text-slate-900 cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={roomBotId}
+                        onChange={(e) => setRoomBotId(e.target.value)}
+                        className="px-2 py-1 rounded-md border border-slate-200 bg-white text-[11.5px]"
+                      >
+                        {snapshot.bots.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!snapshot.bots.length}
+                        onClick={() => handleSendBotToRoom("brainstorming", "Brainstorming Lounge")}
+                        className="px-2.5 py-1 rounded-md bg-slate-900 text-white text-[11.5px] font-medium disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Send bot
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selected.kind === "development" && (
+                  <div className="space-y-2 text-[12px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-slate-700">
+                        <span className="font-semibold text-blue-800">Development Office</span>
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span className="font-mono tabular-nums">{counts.running}</span> running
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span className="font-mono tabular-nums">{counts.queued}</span> queued
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab("terminal")}
+                          className="px-2.5 py-1 rounded-md bg-blue-600 text-white text-[11.5px] font-medium cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Open Terminal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab("design")}
+                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-[11.5px] font-medium text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Design Studio
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelected(null)}
+                          className="px-2 py-1 text-[11.5px] text-slate-500 hover:text-slate-900 cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={roomBotId}
+                        onChange={(e) => setRoomBotId(e.target.value)}
+                        className="px-2 py-1 rounded-md border border-slate-200 bg-white text-[11.5px]"
+                      >
+                        {snapshot.bots.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!snapshot.bots.length}
+                        onClick={() => handleSendBotToRoom("development", "Development Office")}
+                        className="px-2.5 py-1 rounded-md bg-slate-900 text-white text-[11.5px] font-medium disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Send bot
                       </button>
                     </div>
                   </div>

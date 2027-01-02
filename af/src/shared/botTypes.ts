@@ -33,6 +33,91 @@ export interface BotWorkspaceFileMeta {
   residual: boolean;
 }
 
+export type BotStatus = "active" | "paused";
+
+export type BotVerbosity = "concise" | "balanced" | "detailed";
+
+export type BotOutputFormat = "auto" | "markdown" | "bullets" | "json" | "prose";
+
+export interface BotIdentity {
+  handle: string;
+  accentColor: string;
+  tagline: string;
+  version: string;
+  owner: string;
+  voiceTone: string;
+  verbosity: BotVerbosity;
+  outputFormat: BotOutputFormat;
+  principles: string[];
+  boundaries: string[];
+  handoffs: string[];
+}
+
+export interface BotEvalCase {
+  id: string;
+  prompt: string;
+  expectedContains?: string;
+  lastPassed?: boolean;
+  lastReplyPreview?: string;
+  lastRunAt?: string;
+}
+
+export interface BotRunTrace {
+  id: string;
+  origin: string;
+  modelUsed: string;
+  durationMs: number;
+  status: "ok" | "approval_pending" | "fallback" | "error";
+  toolUsed?: string;
+  timestamp: string;
+  summary: string;
+}
+
+export interface BotAgentCard {
+  schemaVersion: string;
+  id: string;
+  handle: string;
+  name: string;
+  emoji: string;
+  role: string;
+  version: string;
+  status: BotStatus;
+  owner: string;
+  description: string;
+  tagline: string;
+  accentColor: string;
+  capabilities: {
+    skills: string[];
+    tools: string[];
+    toolsMode: "all" | "restricted";
+    platforms: BotPlatform[];
+    isManager: boolean;
+    streaming: boolean;
+  };
+  persona: {
+    voiceTone: string;
+    verbosity: BotVerbosity;
+    outputFormat: BotOutputFormat;
+    principles: string[];
+    boundaries: string[];
+    handoffs: string[];
+  };
+  governance: {
+    requireApproval: boolean;
+    maxTurns: number;
+    maxContextTokens: number;
+    maxRunsPerHour: number;
+    timeoutSeconds: number;
+    maxOutputChars: number;
+    fallbackModel?: string;
+  };
+  endpoints: {
+    ask: string;
+    agentCard: string;
+    mcp: string;
+  };
+}
+
 export interface BotProfile {
   id: string;
   name: string;
@@ -41,12 +126,22 @@ export interface BotProfile {
   description: string;
   systemPrompt: string;
   model: string;
+  fallbackModel?: string;
+  temperature?: number;
+  status?: BotStatus;
+  identity?: BotIdentity;
   memory: string[];
   enabledSkills: string[];
+  enabledTools?: string[];
   platforms: BotPlatform[];
   requireApproval: boolean;
   maxTurns: number;
   maxContextTokens: number;
+  maxRunsPerHour?: number;
+  timeoutSeconds?: number;
+  maxOutputChars?: number;
+  evalCases?: BotEvalCase[];
+  recentRuns?: BotRunTrace[];
   createdAt: string;
   updatedAt: string;
   lastActiveAt?: string;
@@ -209,6 +304,8 @@ export interface KanbanTaskDetail {
     subtask: DelegatedSubtask;
   } | null;
   events: OfficeEvent[];
+  liveEvents?: TaskLiveEvent[];
+  liveStatus?: string;
 }
 
 export interface McpStartupCheck {
@@ -255,6 +352,38 @@ export interface McpGatewayStatus {
   tools: Array<{ name: string; description: string }>;
 }
 
+export type TaskLiveEventKind =
+  | "status"
+  | "thinking"
+  | "tool_call"
+  | "tool_result"
+  | "memory"
+  | "approval"
+  | "fallback"
+  | "error"
+  | "done";
+
+export interface TaskLiveEvent {
+  id: string;
+  turnIndex: number;
+  kind: TaskLiveEventKind;
+  title: string;
+  detail?: string;
+  status: "running" | "done" | "pending" | "error";
+  toolId?: string;
+  argsPreview?: string;
+  timestamp: string;
+  durationMs?: number;
+}
+
+export interface LinkPreviewMeta {
+  url: string;
+  domain: string;
+  title: string;
+  description?: string;
+  siteName?: string;
+}
+
 export interface BotRunResult {
   reply: string;
   modelUsed: string;
@@ -265,6 +394,8 @@ export interface BotRunResult {
   approvalRequest?: ApprovalRequest;
   memoryUpdated?: boolean;
   durationMs: number;
+  thinking?: string;
+  liveEvents?: TaskLiveEvent[];
 }
 
 export type OfficeEventKind =
@@ -378,6 +509,7 @@ export interface BotTeam {
   mode: BotTeamMode;
   leadBotId: string;
   members: BotTeamMember[];
+  allowedTools?: string[];
   status: "idle" | "running";
   runCount: number;
   lastRunAt?: string;
@@ -516,5 +648,36 @@ export interface BotsSnapshot {
   runtimeResolverCount: number;
 }
 
+export interface BotCapabilityRecommendation {
+  domain: string;
+  domainLabel: string;
+  secondaryDomains: string[];
+  emoji: string;
+  enabledTools: string[];
+  enabledSkills: string[];
+  identity: BotIdentity;
+  systemPrompt: string;
+  description: string;
+  reasons: {
+    tools: string[];
+    skills: string[];
+    identity: string;
+  };
+}
 
-
+export interface TeamCapabilityRecommendation {
+  domain: string;
+  domainLabel: string;
+  secondaryDomains: string[];
+  emoji: string;
+  mode: BotTeamMode;
+  allowedTools: string[];
+  recommendedBotIds: string[];
+  recommendedLeadBotId: string;
+  memberRoles: Record<string, string>;
+  reasons: {
+    tools: string[];
+    mode: string;
+    members: string[];
+  };
+}

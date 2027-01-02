@@ -5,6 +5,11 @@ import { spawn } from "child_process";
 import { GoogleGenAI } from "@google/genai";
 import { resolveCustomSystemPromptForModel } from "./modelSystemPromptStore";
 import type { CustomLlmProviderSpec } from "../shared/selfControlTypes";
+import {
+  executeManusCompletion,
+  hasActiveManusAccount,
+  isManusModel,
+} from "./manusPool";
 
 const AF_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const ARTIFACTS_ROOT = path.resolve(AF_ROOT, "..", "artifacts");
@@ -615,6 +620,21 @@ export const LLM_PROVIDERS_CONFIG: Record<string, LlmProviderConfig> = {
       "abliteration-llama-3.1-8b-instruct",
     ],
   },
+  manus: {
+    id: "manus",
+    name: "Manus AI",
+    icon: "🦾",
+    authType: "multi_key_pool",
+    desc: "Multi-account Manus AI pool — load-balances & queries all connected Manus accounts simultaneously",
+    docsUrl: "https://manus.im/app?show_settings=integrations&settings_tab=api",
+    modelCount: 4,
+    sampleModels: [
+      "manus-1.6",
+      "manus-1.6-lite",
+      "manus-1.6-max",
+      "manus-agent",
+    ],
+  },
 };
 
 // -------------------------------------------------------------------
@@ -1096,7 +1116,11 @@ export function getRuntimeProviderKey(providerId: string): string {
 }
 
 export function hasRuntimeProviderKey(providerId: string): boolean {
-  return RUNTIME_PROVIDER_KEYS.has(String(providerId || "").trim().toLowerCase());
+  const id = String(providerId || "").trim().toLowerCase();
+  if (id === "manus") {
+    return hasActiveManusAccount() || RUNTIME_PROVIDER_KEYS.has(id);
+  }
+  return RUNTIME_PROVIDER_KEYS.has(id);
 }
 
 export function clearRuntimeProviderKey(providerId: string) {
@@ -2109,6 +2133,16 @@ export async function executeUniversalModelCompletion(params: {
   }
   if (isAgentRouterModel(model)) {
     const res = await executeAgentRouterCompletion(callParams);
+    return res.text;
+  }
+  if (isManusModel(model)) {
+    const res = await executeManusCompletion({
+      model,
+      prompt: params.prompt,
+      messages: effectiveMessages,
+      systemPrompt: systemInstructionForGemini,
+      temperature: params.temperature,
+    });
     return res.text;
   }
   if (model.startsWith("abliteration-")) {

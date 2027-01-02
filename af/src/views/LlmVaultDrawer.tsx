@@ -13,6 +13,7 @@ import {
   resolveEffectiveSystemPrompt,
   type ModelSystemPromptMap,
 } from "../shared/modelPromptTypes";
+import { ManusPoolSection } from "../components/ManusPoolSection";
 
 const AGENTROUTER_CF_WORKER_SNIPPET = `export default {
   async fetch(request) {
@@ -95,6 +96,8 @@ export interface LlmVaultDrawerProps {
   onRemoveCustomProvider?: (providerId: string) => void;
   modelSystemPrompts?: ModelSystemPromptMap;
   onEditSystemPrompt?: (modelId: string, label?: string) => void;
+  onNotify?: (msg: string) => void;
+  onProvidersRefresh?: () => void;
 }
 
 export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
@@ -126,6 +129,8 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
   onRemoveCustomProvider,
   modelSystemPrompts = {},
   onEditSystemPrompt,
+  onNotify,
+  onProvidersRefresh,
 }) => {
   const [showRelayGuide, setShowRelayGuide] = useState(false);
   const [relayGuideTab, setRelayGuideTab] = useState<"local" | "worker">(() =>
@@ -254,7 +259,11 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
   };
 
   const hostedProviders = llmProviders.filter(
-    (p) => p.id !== "githubcopilot" && p.authType !== "device_oauth"
+    (p) =>
+      p.id !== "githubcopilot" &&
+      p.authType !== "device_oauth" &&
+      p.id !== "manus" &&
+      p.authType !== "multi_key_pool"
   );
 
   return (
@@ -726,6 +735,14 @@ export const LlmVaultDrawer: React.FC<LlmVaultDrawerProps> = ({
             )}
           </div>
         </section>
+
+        {/* Manus AI Multi-Account Pool Section */}
+        <ManusPoolSection
+          modelSystemPrompts={modelSystemPrompts}
+          onEditSystemPrompt={onEditSystemPrompt}
+          onNotify={onNotify}
+          onProvidersRefresh={onProvidersRefresh}
+        />
 
         {/* Hosted API Providers Section */}
         <section className="space-y-2.5">

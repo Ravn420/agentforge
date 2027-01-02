@@ -37,6 +37,7 @@ interface BotsViewProps {
   models: ModelCatalogItem[];
   notify: (msg: string) => void;
   initialTab?: BotsPrimaryTab;
+  onOpenAppView?: (view: "research" | "brainstorm" | "terminal" | "design") => void;
 }
 
 export const BotsView: React.FC<BotsViewProps> = ({
@@ -45,6 +46,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
   models,
   notify,
   initialTab,
+  onOpenAppView,
 }) => {
   const [tab, setTab] = useState<BotsPrimaryTab>(initialTab || "manager");
   useEffect(() => {
@@ -73,18 +75,28 @@ export const BotsView: React.FC<BotsViewProps> = ({
     void refresh();
   }, [refresh]);
 
-  const handleOfficeNavigate = useCallback((target: OfficeNavigateTarget) => {
-    if (target === "bots") setTab("bots");
-    else if (target === "brain") setTab("brain");
-    else if (target === "groups") setTab("groups");
-    else if (target === "kanban" || target === "routines" || target === "approvals") {
-      setTasksTab(target);
-      setTab("tasks");
-    } else if (target === "skills" || target === "mcp") {
-      setSetupTab(target);
-      setTab("setup");
-    }
-  }, []);
+  const handleOfficeNavigate = useCallback(
+    (target: OfficeNavigateTarget) => {
+      if (target === "bots") setTab("bots");
+      else if (target === "brain") setTab("brain");
+      else if (target === "groups") setTab("groups");
+      else if (target === "kanban" || target === "routines" || target === "approvals") {
+        setTasksTab(target);
+        setTab("tasks");
+      } else if (target === "skills" || target === "mcp") {
+        setSetupTab(target);
+        setTab("setup");
+      } else if (
+        target === "research" ||
+        target === "brainstorm" ||
+        target === "terminal" ||
+        target === "design"
+      ) {
+        onOpenAppView?.(target);
+      }
+    },
+    [onOpenAppView]
+  );
 
   const pendingApprovals =
     snapshot?.approvals.filter((a) => a.status === "pending").length || 0;
@@ -211,6 +223,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
               <BotsRosterTab
                 bots={snapshot.bots}
                 skills={snapshot.skills}
+                tools={snapshot.tools}
                 models={models}
                 onRefresh={refresh}
                 notify={notify}
@@ -221,6 +234,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
               <BotTeamsTab
                 bots={snapshot.bots}
                 teams={snapshot.teams || []}
+                tools={snapshot.tools}
                 onRefresh={refresh}
                 onOpenGroupChat={handleOpenGroupChat}
                 notify={notify}

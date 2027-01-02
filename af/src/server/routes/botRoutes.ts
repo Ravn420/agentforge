@@ -2,6 +2,7 @@ import express from "express";
 import { carnivalTasks } from "../carnivalTasks";
 import {
   addBrainEntry,
+  buildDefaultBotIdentity,
   cleanupAllResidualFiles,
   cleanupBotResidualFiles,
   deleteBotWorkspaceFile,
@@ -15,10 +16,13 @@ import {
   mutateBotsStore,
   readBotWorkspaceFile,
   resetOfficeLayout,
+  sanitizeBotIdentity,
+  sanitizeEvalCases,
   sanitizeIdentifier,
   saveOfficeLayoutPreset,
   searchBrainEntries,
   setOfficePaused,
+  syncBotIdentityFiles,
   updateBrainEntry,
   writeBotWorkspaceFile,
 } from "../bots/botStore";
@@ -26,6 +30,7 @@ import {
   decideApprovalRequest,
   dispatchNextQueuedKanbanTask,
   resolveBotRuntime,
+  runBotEvalCase,
   runBotRoutineNow,
   runBotTeamMission,
   runBotTurn,
@@ -42,11 +47,23 @@ import {
   hydrateOfficeEvents,
 } from "../bots/officeEvents";
 import {
+  attachTaskLiveSse,
+  getTaskLiveSnapshot,
+  isValidLiveTaskKey,
+} from "../bots/taskLiveStream";
+import { fetchSafeLinkPreview } from "../bots/linkPreview";
+import {
   deleteSkillManifest,
   loadSkillsList,
   saveSkillManifest,
 } from "../bots/skillLoader";
-import { listRegisteredTools } from "../bots/toolRegistry";
+import { listRegisteredTools, sanitizeToolIdList } from "../bots/toolRegistry";
+import {
+  mergeBotCapabilities,
+  recommendBotCapabilities,
+  recommendTeamCapabilities,
+  sanitizeSkillIdList,
+} from "../bots/capabilityMatcher";
 import {
   exchangeAuthorizationCode,
   getMcpGatewayStatus,
@@ -149,6 +166,25 @@ botRouter.get("/api/bots/office/stream", (req, res) => {
 botRouter.get("/api/bots/office/events", (req, res) => {
   const since = req.query.since !== undefined ? Number(req.query.since) : undefined;
   res.json({ events: getOfficeEvents(Number.isFinite(since) ? since : undefined) });
+});
+
+botRouter.get("/api/bots/tasks/:taskKey/stream", (req, res) => {
+  const taskKey = String(req.params.taskKey || "").trim();
+  if (!isValidLiveTaskKey(taskKey)) {
+    return res.status(400).json({ error: "Invalid task stream key." });
+  }
+  attachTaskLiveSse(req, res, taskKey);
+});
+
+botRouter.get("/api/bots/link-preview", async (req, res) => {
+  const url = String(req.query.url || "").trim();
+  if (!url) return res.status(400).json({ error: "URL is required." });
+  try {
+    const preview = await fetchSafeLinkPreview(url);
+    res.json({ preview });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || "Invalid or blocked URL." });
+  }
 });
 
 botRouter.post("/api/bots/office/pause", requireOwnerMutation, (req, res) => {
@@ -296,6 +332,42 @@ botRouter.delete("/api/bots/brain/:id", requireOwnerMutation, (req, res) => {
 // ---------------------------------------------------------------------------
 // Bots CRUD + Ask + Isolated Workspace Files
 // ---------------------------------------------------------------------------
+botRouter.post("/api/bots/recommend-capabilities", requireOwnerMutation, (req, res) => {
+  try {
+    const body = req.body || {};
+    const store = loadBotsStore();
+    const type = body.type === "team" ? "team" : "bot";
+    if (type === "team") {
+      const memberBotIds = Array.isArray(body.memberBotIds)
+        ? body.memberBotIds.map((id: any) => String(id || "").trim()).filter(Boolean)
+        : undefined;
+      const modeRaw = String(body.mode || "").trim().toLowerCase();
+      const mode: BotTeamMode | undefined =
+        modeRaw === "sequential" || modeRaw === "roundtable" ? modeRaw : undefined;
+      const rec = recommendTeamCapabilities({
+        name: typeof body.name === "string" ? body.name : "",
+        taskFocus: typeof body.taskFocus === "string" ? body.taskFocus : "",
+        missionPrompt: typeof body.missionPrompt === "string" ? body.missionPrompt : "",
+        mode,
+        memberBotIds,
+        existingBots: store.bots,
+      });
+      return res.json({ type: "team", recommendation: rec });
+    }
+    const rec = recommendBotCapabilities({
+      name: typeof body.name === "string" ? body.name : "",
+      role: typeof body.role === "string" ? body.role : "",
+      description: typeof body.description === "string" ? body.description : "",
+      taskContext: typeof body.taskContext === "string" ? body.taskContext : "",
+      isManager: Boolean(body.isManager),
+      existingBots: store.bots,
+    });
+    return res.json({ type: "bot", recommendation: rec });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || "Failed to recommend capabilities." });
+  }
+});
+
 botRouter.post("/api/bots", requireOwnerMutation, (req, res) => {
   try {
     const body = req.body || {};
@@ -313,28 +385,61 @@ botRouter.post("/api/bots", requireOwnerMutation, (req, res) => {
       if (s.bots.some((b) => b.id === id)) {
         throw new Error(`A bot with id "${id}" already exists.`);
       }
+      const provisioned = mergeBotCapabilities({
+        name,
+        role,
+        description: typeof body.description === "string" ? body.description : undefined,
+        systemPrompt: typeof body.systemPrompt === "string" ? body.systemPrompt : undefined,
+        emoji: typeof body.emoji === "string" ? body.emoji : undefined,
+        isManager: Boolean(body.isManager),
+        taskContext: typeof body.taskContext === "string" ? body.taskContext : undefined,
+        rawEnabledTools: body.enabledTools,
+        rawEnabledSkills: body.enabledSkills,
+        rawIdentity: body.identity,
+        autoAssign: body.autoAssign === true,
+        existingBots: s.bots,
+      });
       const bot: BotProfile = {
         id,
         name,
-        emoji: String(body.emoji || "🤖").slice(0, 4),
+        emoji: provisioned.emoji,
         role,
-        description: String(body.description || `${role} bot in AgentForge.`).trim().slice(0, 240),
-        systemPrompt: String(
-          body.systemPrompt || `You are ${name}, a ${role} bot inside AgentForge. Be concise, accurate, and actionable.`
-        )
-          .trim()
-          .slice(0, 4000),
+        description: provisioned.description,
+        systemPrompt: provisioned.systemPrompt,
         model: String(body.model || "gemini-4-hydrogen").trim().slice(0, 120),
+        fallbackModel:
+          typeof body.fallbackModel === "string" && body.fallbackModel.trim()
+            ? body.fallbackModel.trim().slice(0, 120)
+            : undefined,
+        temperature:
+          typeof body.temperature === "number" && Number.isFinite(body.temperature)
+            ? Math.min(1, Math.max(0, Number(body.temperature.toFixed(2))))
+            : 0.35,
+        status: body.status === "paused" ? "paused" : "active",
+        identity: provisioned.identity,
         memory: Array.isArray(body.memory)
           ? body.memory.map((m: any) => String(m || "").trim().slice(0, 400)).filter(Boolean).slice(0, 50)
           : [],
-        enabledSkills: Array.isArray(body.enabledSkills)
-          ? body.enabledSkills.map((k: any) => sanitizeIdentifier(String(k), 48)).filter(Boolean)
-          : [],
+        enabledSkills: provisioned.enabledSkills,
+        enabledTools: provisioned.enabledTools,
         platforms: platforms.length > 0 ? platforms : ["web"],
         requireApproval: typeof body.requireApproval === "boolean" ? body.requireApproval : true,
         maxTurns: Math.min(20, Math.max(1, Number(body.maxTurns || 6))),
         maxContextTokens: Math.min(500_000, Math.max(8_000, Number(body.maxContextTokens || 128_000))),
+        maxRunsPerHour:
+          body.maxRunsPerHour !== undefined
+            ? Math.min(500, Math.max(0, Math.round(Number(body.maxRunsPerHour) || 0)))
+            : 60,
+        timeoutSeconds:
+          body.timeoutSeconds !== undefined
+            ? Math.min(180, Math.max(5, Math.round(Number(body.timeoutSeconds) || 45)))
+            : 45,
+        maxOutputChars:
+          body.maxOutputChars !== undefined
+            ? Math.min(16_000, Math.max(500, Math.round(Number(body.maxOutputChars) || 8_000)))
+            : 8_000,
+        evalCases: Array.isArray(body.evalCases) ? sanitizeEvalCases(body.evalCases) : [],
+        recentRuns: [],
         createdAt: now,
         updatedAt: now,
         runCount: 0,
@@ -343,6 +448,7 @@ botRouter.post("/api/bots", requireOwnerMutation, (req, res) => {
       s.bots.push(bot);
       return bot;
     });
+    syncBotIdentityFiles(created);
     res.status(201).json(created);
   } catch (err: any) {
     res.status(400).json({ error: err?.message || "Failed to create bot." });
@@ -362,13 +468,36 @@ botRouter.patch("/api/bots/:id", requireOwnerMutation, (req, res) => {
       if (typeof body.description === "string") bot.description = body.description.trim().slice(0, 240);
       if (typeof body.systemPrompt === "string") bot.systemPrompt = body.systemPrompt.trim().slice(0, 4000);
       if (typeof body.model === "string" && body.model.trim()) bot.model = body.model.trim().slice(0, 120);
+      if (body.fallbackModel === null || body.fallbackModel === "") {
+        bot.fallbackModel = undefined;
+      } else if (typeof body.fallbackModel === "string" && body.fallbackModel.trim()) {
+        bot.fallbackModel = body.fallbackModel.trim().slice(0, 120);
+      }
+      if (typeof body.temperature === "number" && Number.isFinite(body.temperature)) {
+        bot.temperature = Math.min(1, Math.max(0, Number(body.temperature.toFixed(2))));
+      }
+      if (body.status === "active" || body.status === "paused") {
+        bot.status = body.status;
+      }
+      if (body.identity && typeof body.identity === "object") {
+        const current = bot.identity || buildDefaultBotIdentity(bot);
+        bot.identity = sanitizeBotIdentity(body.identity, current);
+      }
+      if (Array.isArray(body.evalCases)) {
+        bot.evalCases = sanitizeEvalCases(body.evalCases);
+      }
       if (typeof body.requireApproval === "boolean") bot.requireApproval = body.requireApproval;
       if (typeof body.isManager === "boolean") bot.isManager = body.isManager;
       if (Array.isArray(body.memory)) {
         bot.memory = body.memory.map((m: any) => String(m || "").trim().slice(0, 400)).filter(Boolean).slice(0, 50);
       }
       if (Array.isArray(body.enabledSkills)) {
-        bot.enabledSkills = body.enabledSkills.map((k: any) => sanitizeIdentifier(String(k), 48)).filter(Boolean);
+        bot.enabledSkills = sanitizeSkillIdList(body.enabledSkills).valid;
+      }
+      if (body.enabledTools === null) {
+        bot.enabledTools = undefined;
+      } else if (Array.isArray(body.enabledTools)) {
+        bot.enabledTools = sanitizeToolIdList(body.enabledTools);
       }
       if (Array.isArray(body.platforms)) {
         const clean = body.platforms.filter((p: string): p is BotPlatform => (VALID_PLATFORMS as string[]).includes(p));
@@ -378,12 +507,98 @@ botRouter.patch("/api/bots/:id", requireOwnerMutation, (req, res) => {
       if (body.maxContextTokens !== undefined) {
         bot.maxContextTokens = Math.min(500_000, Math.max(8_000, Number(body.maxContextTokens) || 128_000));
       }
+      if (body.maxRunsPerHour !== undefined) {
+        const val = Number(body.maxRunsPerHour);
+        bot.maxRunsPerHour = Number.isFinite(val) ? Math.min(500, Math.max(0, Math.round(val))) : 60;
+      }
+      if (body.timeoutSeconds !== undefined) {
+        const val = Number(body.timeoutSeconds);
+        bot.timeoutSeconds = Number.isFinite(val) ? Math.min(180, Math.max(5, Math.round(val))) : 45;
+      }
+      if (body.maxOutputChars !== undefined) {
+        const val = Number(body.maxOutputChars);
+        bot.maxOutputChars = Number.isFinite(val) ? Math.min(16_000, Math.max(500, Math.round(val))) : 8_000;
+      }
       bot.updatedAt = new Date().toISOString();
       return { ...bot };
     });
+    syncBotIdentityFiles(updated);
     res.json(updated);
   } catch (err: any) {
     res.status(400).json({ error: err?.message || "Failed to update bot." });
+  }
+});
+
+botRouter.get("/api/bots/:id/agent-card", (req, res) => {
+  const store = loadBotsStore();
+  const bot = store.bots.find((b) => b.id === req.params.id);
+  if (!bot) return res.status(404).json({ error: "Bot not found." });
+  const id = bot.identity || buildDefaultBotIdentity(bot);
+  const allTools = listRegisteredTools();
+  const tools = Array.isArray(bot.enabledTools)
+    ? bot.enabledTools
+    : allTools.map((t) => t.id);
+  res.json({
+    schemaVersion: "1.0",
+    id: bot.id,
+    handle: `@${id.handle}`,
+    name: bot.name,
+    emoji: bot.emoji,
+    role: bot.role,
+    version: id.version,
+    status: bot.status || "active",
+    owner: id.owner,
+    description: bot.description,
+    tagline: id.tagline,
+    accentColor: id.accentColor,
+    capabilities: {
+      skills: bot.enabledSkills,
+      tools,
+      toolsMode: Array.isArray(bot.enabledTools) ? "restricted" : "all",
+      platforms: bot.platforms,
+      isManager: Boolean(bot.isManager),
+      streaming: false,
+    },
+    persona: {
+      voiceTone: id.voiceTone,
+      verbosity: id.verbosity,
+      outputFormat: id.outputFormat,
+      principles: id.principles,
+      boundaries: id.boundaries,
+      handoffs: id.handoffs,
+    },
+    governance: {
+      requireApproval: bot.requireApproval,
+      maxTurns: bot.maxTurns,
+      maxContextTokens: bot.maxContextTokens,
+      maxRunsPerHour: bot.maxRunsPerHour ?? 60,
+      timeoutSeconds: bot.timeoutSeconds ?? 45,
+      maxOutputChars: bot.maxOutputChars ?? 8000,
+      fallbackModel: bot.fallbackModel,
+    },
+    endpoints: {
+      ask: `/api/bots/${encodeURIComponent(bot.id)}/ask`,
+      agentCard: `/api/bots/${encodeURIComponent(bot.id)}/agent-card`,
+      mcp: "/api/mcp",
+    },
+  });
+});
+
+botRouter.post("/api/bots/:id/sync-identity", requireOwnerMutation, (req, res) => {
+  const store = loadBotsStore();
+  const bot = store.bots.find((b) => b.id === req.params.id);
+  if (!bot) return res.status(404).json({ error: "Bot not found." });
+  syncBotIdentityFiles(bot);
+  res.json({ success: true, files: ["IDENTITY.md", "SOUL.md"] });
+});
+
+botRouter.post("/api/bots/:id/evals/:evalId/run", requireOwnerMutation, async (req, res) => {
+  try {
+    const result = await runBotEvalCase(req.params.id, req.params.evalId);
+    res.json(result);
+  } catch (err: any) {
+    const status = /not found/i.test(err?.message || "") ? 404 : 400;
+    res.status(status).json({ error: err?.message || "Eval run failed." });
   }
 });
 
@@ -673,21 +888,50 @@ botRouter.post("/api/bots/teams", requireOwnerMutation, (req, res) => {
     const now = new Date().toISOString();
 
     const created = mutateBotsStore((s) => {
-      const members = validateTeamMembers(body.members, s.bots);
+      const members = Array.isArray(body.members) && body.members.length > 0
+        ? validateTeamMembers(body.members, s.bots)
+        : validateTeamMembers(
+            recommendTeamCapabilities({
+              name,
+              taskFocus,
+              missionPrompt,
+              mode,
+              existingBots: s.bots,
+            }).recommendedBotIds.map((botId) => ({ botId })),
+            s.bots
+          );
+      const teamRec = recommendTeamCapabilities({
+        name,
+        taskFocus,
+        missionPrompt,
+        mode,
+        memberBotIds: members.map((m) => m.botId),
+        existingBots: s.bots,
+      });
       const requestedLead = String(body.leadBotId || "").trim();
       const leadBotId = members.some((m) => m.botId === requestedLead)
         ? requestedLead
+        : members.some((m) => m.botId === teamRec.recommendedLeadBotId)
+        ? teamRec.recommendedLeadBotId
         : members[0].botId;
+
+      const allowedTools =
+        body.allowedTools === null
+          ? undefined
+          : Array.isArray(body.allowedTools)
+          ? sanitizeToolIdList(body.allowedTools)
+          : teamRec.allowedTools;
 
       const team: BotTeam = {
         id: makeBotId("team"),
         name,
-        emoji,
+        emoji: body.emoji ? emoji : teamRec.emoji || emoji,
         taskFocus,
         missionPrompt,
         mode,
         leadBotId,
         members,
+        allowedTools,
         status: "idle",
         runCount: 0,
         runHistory: [],
@@ -734,6 +978,11 @@ botRouter.put("/api/bots/teams/:id", requireOwnerMutation, (req, res) => {
       }
       if (body.members !== undefined) {
         team.members = validateTeamMembers(body.members, s.bots);
+      }
+      if (body.allowedTools === null) {
+        team.allowedTools = undefined;
+      } else if (Array.isArray(body.allowedTools)) {
+        team.allowedTools = sanitizeToolIdList(body.allowedTools);
       }
       if (body.leadBotId !== undefined) {
         const requestedLead = String(body.leadBotId || "").trim();
@@ -1004,6 +1253,7 @@ botRouter.get("/api/bots/kanban/:id", (req, res) => {
     })
     .slice(-20);
 
+  const live = getTaskLiveSnapshot(`kanban:${item.id}`);
   res.json({
     item,
     steps: carnivalTasks.steps(item.id),
@@ -1012,6 +1262,8 @@ botRouter.get("/api/bots/kanban/:id", (req, res) => {
     approval,
     delegation,
     events,
+    liveEvents: live.events,
+    liveStatus: live.activeStatus,
   });
 });
 

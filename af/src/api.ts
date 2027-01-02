@@ -1654,6 +1654,83 @@ export const api = {
     if (query && query.trim()) params.set("q", query.trim());
     return requestJson(`/api/hf/local-models?${params.toString()}`);
   },
+
+  getManusPoolStatus(): Promise<any> {
+    return safeJson("/api/manus/pool-status", {
+      success: false,
+      pool: [],
+      activeAccount: null,
+      totalAccounts: 0,
+      enabledCount: 0,
+      activeCount: 0,
+      coolingCount: 0,
+      inFlightTotal: 0,
+      totalCompletions: 0,
+    });
+  },
+
+  addManusAccounts(payload: {
+    label?: string;
+    apiKey?: string;
+    apiKeys?: Array<string | { label?: string; apiKey: string }>;
+    verify?: boolean | "offline_ok";
+  }): Promise<any> {
+    return safeJson(
+      "/api/manus/accounts",
+      (err) => ({ success: false, message: err?.message || "Failed to add Manus account(s)" }),
+      jsonPost(payload)
+    );
+  },
+
+  updateManusAccount(id: string, updates: { enabled?: boolean; label?: string; resetStatus?: boolean }): Promise<any> {
+    return safeJson(
+      `/api/manus/accounts/${encodeURIComponent(id)}`,
+      (err) => ({ success: false, message: err?.message || "Failed to update Manus account" }),
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updates),
+      }
+    );
+  },
+
+  deleteManusAccount(id: string): Promise<any> {
+    return safeJson(
+      `/api/manus/accounts/${encodeURIComponent(id)}`,
+      (err) => ({ success: false, message: err?.message || "Failed to remove Manus account" }),
+      { method: "DELETE" }
+    );
+  },
+
+  rotateManusAccount(): Promise<any> {
+    return safeJson(
+      "/api/manus/rotate",
+      (err) => ({ success: false, message: err?.message || "Failed to rotate Manus account" }),
+      jsonPost()
+    );
+  },
+
+  clearManusCooldowns(): Promise<any> {
+    return safeJson(
+      "/api/manus/clear-cooldowns",
+      (err) => ({ success: false, message: err?.message || "Failed to reset Manus cooldowns" }),
+      jsonPost()
+    );
+  },
+
+  callManusCompletion(params: {
+    model?: string;
+    prompt: string;
+    mode?: "pool" | "all";
+    accountId?: string;
+    systemPrompt?: string;
+  }): Promise<any> {
+    return safeJson(
+      "/api/manus/completions",
+      (err) => ({ success: false, error: err?.message || "Manus completion failed" }),
+      jsonPost(params)
+    );
+  },
 };
 
 export default api;

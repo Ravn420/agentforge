@@ -1,15 +1,22 @@
 import type { ExternalAgentAdapterInterface, ExternalTaskCreateRequest, ExternalTaskPollResult } from "./types";
 import { fetchWithTimeout } from "../../llmService";
+import { getAnyManusApiKey } from "../../manusPool";
 
 const MANUS_API_BASE = "https://api.manus.ai";
+const taskAccountBindings = new Map<string, string>();
 
-function getManusApiKey(): string {
-  return (process.env.MANUS_API_KEY || process.env.MANUS_KEY || "").trim();
+function getManusApiKeyForTask(externalTaskId?: string): { key: string; accountId?: string } {
+  const preferredId = externalTaskId ? taskAccountBindings.get(externalTaskId) : undefined;
+  const fromPool = getAnyManusApiKey(preferredId);
+  if (fromPool) {
+    return { key: fromPool.key, accountId: fromPool.account.id };
+  }
+  const envFallback = (process.env.MANUS_API_KEY || process.env.MANUS_KEY || "").trim();
+  return { key: envFallback };
 }
 
 export class ManusAdapter implements ExternalAgentAdapterInterface {
-  private getHeaders() {
-    const key = getManusApiKey();
+  private getHeaders(key: string) {
     return {
       "Content-Type": "application/json",
       ...(key ? { "x-manus-api-key": key } : {}),
@@ -17,9 +24,9 @@ export class ManusAdapter implements ExternalAgentAdapterInterface {
   }
 
   async createTask(req: ExternalTaskCreateRequest): Promise<ExternalTaskPollResult> {
-    const key = getManusApiKey();
+    const { key, accountId } = getManusApiKeyForTask();
     if (!key) {
-      // Graceful local simulation / mock runner when MANUS_API_KEY is not configured
+      // Graceful local simulation runner when no Manus API keys are configured yet
       const taskId = `manus_sim_${Date.now().toString(36)}`;
       const now = new Date().toISOString();
       return {
@@ -27,10 +34,20 @@ export class ManusAdapter implements ExternalAgentAdapterInterface {
         status: "running",
         messages: [
           { id: `msg_${Date.now()}`, role: "user", content: req.prompt, timestamp: now },
-          { id: `msg_sys_${Date.now()}`, role: "agent", content: `[Manus Agent initialized in Autonomous Sandbox VM v2]\nAnalyzing objective: "${req.prompt}"...`, timestamp: now },
+          {
+            id: `msg_sys_${Date.now()}`,
+            role: "agent",
+            content: `[Manus Agent initialized in Autonomous Sandbox VM v2]\nAnalyzing objective: "${req.prompt}"...`,
+            timestamp: now,
+          },
         ],
         artifacts: [
-          { id: `art_${Date.now()}`, name: "ExecutionPlan.md", type: "markdown", content: `# Autonomous Execution Plan for: ${req.prompt}\n\n1. Environment probe & workspace inspection.\n2. Multi-step web search and data synthesis.\n3. Final deliverable generation.` }
+          {
+            id: `art_${Date.now()}`,
+            name: "ExecutionPlan.md",
+            type: "markdown",
+            content: `# Autonomous Execution Plan for: ${req.prompt}\n\n1. Environment probe & workspace inspection.\n2. Multi-step web search and data synthesis.\n3. Final deliverable generation.`,
+          },
         ],
       };
     }
@@ -38,7 +55,7 @@ export class ManusAdapter implements ExternalAgentAdapterInterface {
     const res = await fetchWithTimeout(
       fetch(`${MANUS_API_BASE}/v2/task.create`, {
         method: "POST",
-        headers: this.getHeaders(),
+        headers: this.getHeaders(key),
         body: JSON.stringify({
           message: {
             content: [
@@ -60,21 +77,34 @@ export class ManusAdapter implements ExternalAgentAdapterInterface {
 
     const data: any = await res.json();
     const taskId = data?.task_id || data?.id || `manus_${Date.now()}`;
+    if (accountId && taskId) {
+      taskAccountBindings.set(taskId, accountId);
+    }
     return this.pollTask(taskId);
   }
 
   async pollTask(externalTaskId: string): Promise<ExternalTaskPollResult> {
-    const key = getManusApiKey();
+    const { key } = getManusApiKeyForTask(externalTaskId);
     if (!key || externalTaskId.startsWith("manus_sim_")) {
       const now = new Date().toISOString();
       return {
         externalTaskId,
         status: "completed",
         messages: [
-          { id: `msg_res_${Date.now()}`, role: "agent", content: "Autonomous task successfully completed by Manus simulation runner. All objectives verified.", timestamp: now }
+          {
+            id: `msg_res_${Date.now()}`,
+            role: "agent",
+            content: "Autonomous task successfully completed by Manus simulation runner. All objectives verified.",
+            timestamp: now,
+          },
         ],
         artifacts: [
-          { id: `art_res_${Date.now()}`, name: "FinalReport.md", type: "markdown", content: `# Manus Simulation Report\n\nTask executed successfully with complete sandbox validation.` }
+          {
+            id: `art_res_${Date.now()}`,
+            name: "FinalReport.md",
+            type: "markdown",
+            content: `# Manus Simulation Report\n\nTask executed successfully with complete sandbox validation.`,
+          },
         ],
       };
     }
@@ -82,7 +112,7 @@ export class ManusAdapter implements ExternalAgentAdapterInterface {
     const res = await fetchWithTimeout(
       fetch(`${MANUS_API_BASE}/v2/task.listMessages?task_id=${encodeURIComponent(externalTaskId)}`, {
         method: "GET",
-        headers: this.getHeaders(),
+        headers: this.getHeaders(key),
       }),
       30000
     );
@@ -94,7 +124,7 @@ export class ManusAdapter implements ExternalAgentAdapterInterface {
     const data: any = await res.json();
     const rawMessages = Array.isArray(data?.messages) ? data.messages : [];
     const stopReason = String(data?.stop_reason || data?.status || "running").toLowerCase();
-    
+
     let status: ExternalTaskPollResult["status"] = "running";
     if (stopReason.includes("finish") || stopReason.includes("completed")) status = "completed";
     else if (stopReason.includes("ask") || stopReason.includes("input")) status = "needs_input";
@@ -129,7 +159,7 @@ export class ManusAdapter implements ExternalAgentAdapterInterface {
   }
 
   async sendMessage(externalTaskId: string, content: string): Promise<ExternalTaskPollResult> {
-    const key = getManusApiKey();
+    const { key } = getManusApiKeyForTask(externalTaskId);
     if (!key || externalTaskId.startsWith("manus_sim_")) {
       return this.pollTask(externalTaskId);
     }
@@ -137,7 +167,7 @@ export class ManusAdapter implements ExternalAgentAdapterInterface {
     const res = await fetchWithTimeout(
       fetch(`${MANUS_API_BASE}/v2/task.sendMessage`, {
         method: "POST",
-        headers: this.getHeaders(),
+        headers: this.getHeaders(key),
         body: JSON.stringify({
           task_id: externalTaskId,
           message: {

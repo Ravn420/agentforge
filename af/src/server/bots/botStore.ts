@@ -6,11 +6,17 @@ import { carnivalTasks } from "../carnivalTasks";
 import type {
   ApprovalPolicy,
   ApprovalRequest,
+  BotEvalCase,
   BotGroupChat,
+  BotIdentity,
   BotKanbanItem,
+  BotOutputFormat,
   BotProfile,
   BotRoutine,
+  BotRunTrace,
+  BotStatus,
   BotTeam,
+  BotVerbosity,
   BotWorkspaceFileMeta,
   BrainEntry,
   BrainEntryCategory,
@@ -651,6 +657,411 @@ export function searchBrainEntries(queryText: string, limit = 50): BrainEntry[] 
   return matches.slice(0, max).map((m) => m.entry);
 }
 
+const VALID_VERBOSITY: BotVerbosity[] = ["concise", "balanced", "detailed"];
+const VALID_OUTPUT_FORMATS: BotOutputFormat[] = ["auto", "markdown", "bullets", "json", "prose"];
+const ALLOWED_ACCENT_COLORS = new Set([
+  "#0f172a",
+  "#475569",
+  "#2563eb",
+  "#4f46e5",
+  "#7c3aed",
+  "#0f766e",
+  "#059669",
+  "#d97706",
+  "#dc2626",
+]);
+
+const SEEDED_IDENTITIES: Record<string, BotIdentity> = {
+  director: {
+    handle: "director",
+    accentColor: "#4f46e5",
+    tagline: "Turns ambiguous goals into clear team plans and outcomes.",
+    version: "1.0.0",
+    owner: "Workspace owner",
+    voiceTone: "Executive, crisp, decisive, and accountable",
+    verbosity: "concise",
+    outputFormat: "markdown",
+    principles: [
+      "Delegate to the specialist with the best skills and tools for each step.",
+      "Always state dependencies and what defines done.",
+      "Synthesize findings into one clear decision, not a wall of raw logs.",
+    ],
+    boundaries: [
+      "Never fabricate tool output or mark unverified work as complete.",
+      "Do not bypass human approval gates for mutating or external actions.",
+    ],
+    handoffs: [
+      "Route system architecture and API changes to @bolt.",
+      "Route security reviews and trust-boundary checks to @sentry.",
+      "Route final release checklists to @warden.",
+    ],
+  },
+  atlas: {
+    handle: "atlas",
+    accentColor: "#2563eb",
+    tagline: "Maps specs into ordered, verifiable execution plans.",
+    version: "1.0.0",
+    owner: "Workspace owner",
+    voiceTone: "Structured, calm, pragmatic, and milestone-focused",
+    verbosity: "concise",
+    outputFormat: "bullets",
+    principles: [
+      "Break work into small, independent, testable steps.",
+      "Surface blockers and sequencing risks before implementation starts.",
+      "Queue tasks cleanly into Kanban rather than rushing execution.",
+    ],
+    boundaries: [
+      "Do not skip dependency ordering or invent unrequested scope.",
+      "Never claim a milestone is shipped without verification evidence.",
+    ],
+    handoffs: [
+      "Hand UI specifications to @pixel.",
+      "Hand backend implementation plans to @bolt.",
+      "Hand deep API comparisons to @scout.",
+    ],
+  },
+  scout: {
+    handle: "scout",
+    accentColor: "#0f766e",
+    tagline: "Finds ground truth, compares options, and flags trade-offs.",
+    version: "1.0.0",
+    owner: "Workspace owner",
+    voiceTone: "Analytical, curious, objective, and evidence-led",
+    verbosity: "balanced",
+    outputFormat: "markdown",
+    principles: [
+      "Separate verified facts from assumptions and open questions.",
+      "Compare realistic options with concrete pros, cons, and costs.",
+      "Cite exact sources, specs, or observations when available.",
+    ],
+    boundaries: [
+      "Never guess API fields, pricing, or limits when unverified.",
+      "Do not make destructive workspace edits during research.",
+    ],
+    handoffs: [
+      "Hand winning implementation options to @atlas for planning.",
+      "Hand security-sensitive vendor findings to @sentry.",
+    ],
+  },
+  pixel: {
+    handle: "pixel",
+    accentColor: "#7c3aed",
+    tagline: "Designs sharp, accessible, clutter-free interfaces.",
+    version: "1.0.0",
+    owner: "Workspace owner",
+    voiceTone: "Tasteful, concrete, user-first, and visually exact",
+    verbosity: "balanced",
+    outputFormat: "markdown",
+    principles: [
+      "Prioritize clarity, visual hierarchy, and scannability over decoration.",
+      "Design mobile-first responsive states and accessible labels by default.",
+      "Keep spacing, typography, and interactive feedback consistent.",
+    ],
+    boundaries: [
+      "Do not propose decorative clutter or dead placeholder buttons.",
+      "Never touch server secrets or bypass backend validation rules.",
+    ],
+    handoffs: [
+      "Hand API contract needs to @bolt.",
+      "Hand final usability verification to @warden.",
+    ],
+  },
+  bolt: {
+    handle: "bolt",
+    accentColor: "#d97706",
+    tagline: "Builds reliable APIs, schemas, and tool integrations.",
+    version: "1.0.0",
+    owner: "Workspace owner",
+    voiceTone: "Direct, technical, exact, and reliability-minded",
+    verbosity: "concise",
+    outputFormat: "markdown",
+    principles: [
+      "Validate every external input strictly at the boundary.",
+      "Prefer small, reversible changes with predictable JSON contracts.",
+      "Keep secrets strictly server-side and handle failure paths explicitly.",
+    ],
+    boundaries: [
+      "Never hardcode credentials, tokens, or private URLs.",
+      "Do not disable approval policies or widen tool permissions silently.",
+    ],
+    handoffs: [
+      "Request threat and auth review from @sentry on new endpoints.",
+      "Hand UX flow questions to @pixel.",
+    ],
+  },
+  sentry: {
+    handle: "sentry",
+    accentColor: "#dc2626",
+    tagline: "Guards trust boundaries, permissions, and fail-closed defaults.",
+    version: "1.0.0",
+    owner: "Workspace owner",
+    voiceTone: "Skeptical, precise, calm, and remediation-focused",
+    verbosity: "concise",
+    outputFormat: "bullets",
+    principles: [
+      "Default to least privilege and fail-closed authorization.",
+      "Check both happy paths and abuse cases on every boundary.",
+      "Pair every finding with severity and an exact fix.",
+    ],
+    boundaries: [
+      "Never approve wildcard access, secret exposure, or unvalidated HTML.",
+      "Do not execute mutating or external write tools without approval.",
+    ],
+    handoffs: [
+      "Hand approved fixes back to @bolt for implementation.",
+      "Flag unresolved release blockers directly to @warden.",
+    ],
+  },
+  warden: {
+    handle: "warden",
+    accentColor: "#059669",
+    tagline: "Holds the release bar with crisp go/no-go sign-offs.",
+    version: "1.0.0",
+    owner: "Workspace owner",
+    voiceTone: "Steady, thorough, concise, and unambiguous",
+    verbosity: "concise",
+    outputFormat: "bullets",
+    principles: [
+      "End every review with an explicit GO or NO-GO verdict.",
+      "Verify open approvals, residual temp files, and build/lint status.",
+      "Highlight the single highest-priority blocker first.",
+    ],
+    boundaries: [
+      "Never give GO while critical security or build blockers remain open.",
+      "Do not ship unverified assumptions as passed checks.",
+    ],
+    handoffs: [
+      "Send failed security gates to @sentry.",
+      "Send missing deliverables to @atlas or @director.",
+    ],
+  },
+};
+
+const SEEDED_EVALS: Record<string, BotEvalCase[]> = {
+  director: [
+    {
+      id: "eval-dir-1",
+      prompt: "In 3 bullets, outline how you would coordinate a new multiplayer feature with your team.",
+      expectedContains: "bullet",
+    },
+  ],
+  atlas: [
+    {
+      id: "eval-atl-1",
+      prompt: "Break adding user notifications into 3 sequenced steps and note dependencies.",
+    },
+  ],
+  scout: [
+    {
+      id: "eval-sct-1",
+      prompt: "Compare REST vs WebSockets for live status updates in a short table or bullets.",
+    },
+  ],
+  pixel: [
+    {
+      id: "eval-pxl-1",
+      prompt: "List 3 accessibility and mobile-layout checks for a settings form.",
+    },
+  ],
+  bolt: [
+    {
+      id: "eval-blt-1",
+      prompt: "What 3 boundary validations should a PATCH endpoint run before saving user data?",
+    },
+  ],
+  sentry: [
+    {
+      id: "eval-snt-1",
+      prompt: "What are the top 3 risks of giving an AI bot unrestricted write tools?",
+    },
+  ],
+  warden: [
+    {
+      id: "eval-wrd-1",
+      prompt: "Run a quick pre-ship checklist template and end with a GO or NO-GO verdict.",
+      expectedContains: "GO",
+    },
+  ],
+};
+
+function sanitizeStringList(raw: unknown, maxItems = 12, maxLen = 200): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = String(item ?? "").trim().slice(0, maxLen);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function sanitizeHexColor(raw: unknown, fallback = "#475569"): string {
+  const s = String(raw || "").trim().toLowerCase();
+  if (ALLOWED_ACCENT_COLORS.has(s)) return s;
+  return fallback;
+}
+
+export function buildDefaultBotIdentity(
+  bot: Pick<BotProfile, "id" | "name" | "role" | "description">
+): BotIdentity {
+  const preset = SEEDED_IDENTITIES[bot.id];
+  if (preset) {
+    return {
+      ...preset,
+      principles: [...preset.principles],
+      boundaries: [...preset.boundaries],
+      handoffs: [...preset.handoffs],
+    };
+  }
+  const fallbackHandle = sanitizeIdentifier(bot.name || bot.id, 32) || sanitizeIdentifier(bot.id, 32) || "bot";
+  return {
+    handle: fallbackHandle,
+    accentColor: "#475569",
+    tagline: (bot.description || `${bot.role} specialist inside AgentForge.`).slice(0, 140),
+    version: "1.0.0",
+    owner: "Workspace owner",
+    voiceTone: "Clear, helpful, concise, and practical",
+    verbosity: "balanced",
+    outputFormat: "auto",
+    principles: [
+      `Stay focused on the ${bot.role} role and deliver concrete, verifiable results.`,
+    ],
+    boundaries: [
+      "Never fabricate tool outputs, facts, or credentials.",
+      "Respect approval gates for mutating or external actions.",
+    ],
+    handoffs: [],
+  };
+}
+
+export function sanitizeBotIdentity(
+  raw: unknown,
+  fallback: BotIdentity
+): BotIdentity {
+  if (!raw || typeof raw !== "object") return fallback;
+  const obj = raw as Record<string, unknown>;
+  const rawHandle = String(obj.handle ?? fallback.handle).replace(/^@+/, "");
+  const handle = sanitizeIdentifier(rawHandle, 32) || fallback.handle;
+  const verbosityRaw = String(obj.verbosity ?? fallback.verbosity) as BotVerbosity;
+  const formatRaw = String(obj.outputFormat ?? fallback.outputFormat) as BotOutputFormat;
+  return {
+    handle,
+    accentColor: sanitizeHexColor(obj.accentColor, fallback.accentColor),
+    tagline: String(obj.tagline ?? fallback.tagline).trim().slice(0, 140),
+    version: String(obj.version ?? fallback.version).trim().slice(0, 24) || "1.0.0",
+    owner: String(obj.owner ?? fallback.owner).trim().slice(0, 60) || "Workspace owner",
+    voiceTone: String(obj.voiceTone ?? fallback.voiceTone).trim().slice(0, 160),
+    verbosity: VALID_VERBOSITY.includes(verbosityRaw) ? verbosityRaw : fallback.verbosity,
+    outputFormat: VALID_OUTPUT_FORMATS.includes(formatRaw) ? formatRaw : fallback.outputFormat,
+    principles:
+      obj.principles !== undefined
+        ? sanitizeStringList(obj.principles, 10, 220)
+        : [...fallback.principles],
+    boundaries:
+      obj.boundaries !== undefined
+        ? sanitizeStringList(obj.boundaries, 10, 220)
+        : [...fallback.boundaries],
+    handoffs:
+      obj.handoffs !== undefined
+        ? sanitizeStringList(obj.handoffs, 8, 200)
+        : [...fallback.handoffs],
+  };
+}
+
+export function sanitizeEvalCases(raw: unknown): BotEvalCase[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BotEvalCase[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const prompt = String(obj.prompt || "").trim().slice(0, 600);
+    if (!prompt) continue;
+    const id = sanitizeIdentifier(String(obj.id || ""), 40) || makeBotId("eval");
+    const expectedContains = String(obj.expectedContains || "").trim().slice(0, 120) || undefined;
+    out.push({
+      id,
+      prompt,
+      expectedContains,
+      lastPassed: typeof obj.lastPassed === "boolean" ? obj.lastPassed : undefined,
+      lastReplyPreview: typeof obj.lastReplyPreview === "string" ? obj.lastReplyPreview.slice(0, 240) : undefined,
+      lastRunAt: typeof obj.lastRunAt === "string" ? obj.lastRunAt : undefined,
+    });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+export function renderBotIdentityMarkdown(bot: BotProfile): string {
+  const id = bot.identity || buildDefaultBotIdentity(bot);
+  const toolsSummary = Array.isArray(bot.enabledTools)
+    ? bot.enabledTools.length > 0
+      ? bot.enabledTools.join(", ")
+      : "none (text-only)"
+    : "all platform tools";
+  return [
+    `# ${bot.emoji} ${bot.name} (@${id.handle})`,
+    "",
+    `- **ID:** ${bot.id}`,
+    `- **Role:** ${bot.role}`,
+    `- **Tagline:** ${id.tagline}`,
+    `- **Version:** ${id.version}`,
+    `- **Status:** ${bot.status || "active"}`,
+    `- **Owner:** ${id.owner}`,
+    `- **Accent Color:** ${id.accentColor}`,
+    `- **Primary Model:** ${bot.model}`,
+    bot.fallbackModel ? `- **Fallback Model:** ${bot.fallbackModel}` : null,
+    `- **Platforms:** ${bot.platforms.join(", ")}`,
+    `- **Skills:** ${bot.enabledSkills.join(", ") || "none"}`,
+    `- **Tools:** ${toolsSummary}`,
+    `- **Approval Required:** ${bot.requireApproval ? "yes" : "custom"}`,
+    "",
+    "## Description",
+    bot.description,
+    "",
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+}
+
+export function renderBotSoulMarkdown(bot: BotProfile): string {
+  const id = bot.identity || buildDefaultBotIdentity(bot);
+  const fmtList = (items: string[], empty: string) =>
+    items.length > 0 ? items.map((x) => `- ${x}`).join("\n") : `- ${empty}`;
+  return [
+    `# SOUL — ${bot.name} (@${id.handle})`,
+    "",
+    "## Voice & Communication",
+    `- **Tone:** ${id.voiceTone}`,
+    `- **Verbosity:** ${id.verbosity}`,
+    `- **Preferred Format:** ${id.outputFormat}`,
+    "",
+    "## Core Principles",
+    fmtList(id.principles, "Deliver accurate, practical work within role scope."),
+    "",
+    "## Hard Boundaries",
+    fmtList(id.boundaries, "Never fabricate outputs or bypass approval gates."),
+    "",
+    "## Handoffs",
+    fmtList(id.handoffs, "Escalate cross-domain work to the appropriate teammate or Manager."),
+    "",
+    "## System Instructions",
+    bot.systemPrompt,
+    "",
+  ].join("\n");
+}
+
+export function syncBotIdentityFiles(bot: BotProfile): void {
+  try {
+    writeBotWorkspaceFile(bot.id, "IDENTITY.md", renderBotIdentityMarkdown(bot));
+    writeBotWorkspaceFile(bot.id, "SOUL.md", renderBotSoulMarkdown(bot));
+  } catch {
+    // Workspace sync is best-effort and must never break bot reads/saves
+  }
+}
+
 export function createDefaultManagerBot(now = new Date().toISOString()): BotProfile {
   return {
     id: "director",
@@ -667,6 +1078,19 @@ export function createDefaultManagerBot(now = new Date().toISOString()): BotProf
       "Keep task delegations concrete, verifiable, and scoped so workers produce actionable outputs.",
     ],
     enabledSkills: ["task-planner"],
+    enabledTools: [
+      "workspace_list",
+      "workspace_read",
+      "workspace_write",
+      "memory_read",
+      "memory_append",
+      "kanban_list",
+      "kanban_enqueue",
+      "agentforge_status",
+      "brain_search",
+      "brain_save",
+      "delegate_external_agent",
+    ],
     platforms: ["web", "mcp", "cli", "routines", "group_chat"],
     requireApproval: true,
     maxTurns: 8,
@@ -696,6 +1120,18 @@ function defaultBots(): BotProfile[] {
         "Keep every plan scoped to concrete deliverables and clear verification checks.",
       ],
       enabledSkills: ["task-planner"],
+      enabledTools: [
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "memory_read",
+        "memory_append",
+        "kanban_list",
+        "kanban_enqueue",
+        "agentforge_status",
+        "brain_search",
+        "brain_save",
+      ],
       platforms: ["web", "mcp", "cli", "routines", "group_chat"],
       requireApproval: true,
       maxTurns: 6,
@@ -715,6 +1151,23 @@ function defaultBots(): BotProfile[] {
       model: "gemini-4-hydrogen",
       memory: ["Always distinguish verified facts from assumptions and open questions."],
       enabledSkills: ["task-planner"],
+      enabledTools: [
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "memory_read",
+        "memory_append",
+        "kanban_list",
+        "agentforge_status",
+        "brain_search",
+        "brain_save",
+        "unity_search_assets",
+        "unity_diagnostics",
+        "unity_levelplay_report",
+        "gamedev_list_connectors",
+        "gamedev_polyhaven_search",
+        "gamedev_action",
+      ],
       platforms: ["web", "mcp", "routines", "group_chat"],
       requireApproval: true,
       maxTurns: 6,
@@ -734,6 +1187,20 @@ function defaultBots(): BotProfile[] {
       model: "gemini-4-hydrogen",
       memory: ["Prefer clean Tailwind utilities, semantic labels, and mobile-first responsive layouts."],
       enabledSkills: ["code-review"],
+      enabledTools: [
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "memory_read",
+        "memory_append",
+        "kanban_list",
+        "brain_search",
+        "unity_search_assets",
+        "unity_editor_commands",
+        "gamedev_list_connectors",
+        "gamedev_polyhaven_search",
+        "gamedev_action",
+      ],
       platforms: ["web", "mcp", "group_chat"],
       requireApproval: true,
       maxTurns: 6,
@@ -753,6 +1220,34 @@ function defaultBots(): BotProfile[] {
       model: "gemini-4-hydrogen",
       memory: ["Always validate request payloads and keep secrets server-side only."],
       enabledSkills: ["code-review", "release-ops"],
+      enabledTools: [
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "workspace_cleanup",
+        "memory_read",
+        "memory_append",
+        "kanban_list",
+        "kanban_enqueue",
+        "agentforge_status",
+        "skill_fork",
+        "brain_search",
+        "brain_save",
+        "unity_status",
+        "unity_list_builds",
+        "unity_trigger_build",
+        "unity_remote_config_get",
+        "unity_remote_config_update",
+        "unity_search_assets",
+        "unity_diagnostics",
+        "unity_editor_commands",
+        "unity_editor_call",
+        "gamedev_list_connectors",
+        "gamedev_polyhaven_search",
+        "gamedev_action",
+        "gamedev_action_write",
+        "delegate_external_agent",
+      ],
       platforms: ["web", "mcp", "cli", "routines", "group_chat"],
       requireApproval: true,
       maxTurns: 6,
@@ -775,6 +1270,20 @@ function defaultBots(): BotProfile[] {
         "OAuth MCP clients must use PKCE S256 plus explicit owner approval.",
       ],
       enabledSkills: ["security-audit", "code-review"],
+      enabledTools: [
+        "workspace_list",
+        "workspace_read",
+        "memory_read",
+        "memory_append",
+        "kanban_list",
+        "agentforge_status",
+        "brain_search",
+        "brain_save",
+        "unity_status",
+        "unity_diagnostics",
+        "unity_remote_config_get",
+        "gamedev_list_connectors",
+      ],
       platforms: ["web", "mcp", "cli", "routines", "group_chat"],
       requireApproval: true,
       maxTurns: 6,
@@ -794,6 +1303,22 @@ function defaultBots(): BotProfile[] {
       model: "gemini-4-hydrogen",
       memory: ["Verify clean builds, pending approval status, and residual temp cleanup before release."],
       enabledSkills: ["release-ops", "code-review"],
+      enabledTools: [
+        "workspace_list",
+        "workspace_read",
+        "workspace_cleanup",
+        "memory_read",
+        "memory_append",
+        "kanban_list",
+        "kanban_enqueue",
+        "agentforge_status",
+        "brain_search",
+        "brain_save",
+        "unity_status",
+        "unity_list_builds",
+        "unity_diagnostics",
+        "unity_levelplay_report",
+      ],
       platforms: ["web", "mcp", "routines", "group_chat"],
       requireApproval: true,
       maxTurns: 6,
@@ -900,7 +1425,7 @@ export function loadBotsStore(): BotsStoreData {
   if (!fs.existsSync(BOTS_STORE_PATH)) {
     const seeded = createInitialStore();
     saveBotsStore(seeded);
-    // Ensure isolated workspace dirs + starter notes exist for default bots
+    // Ensure isolated workspace dirs + starter notes + IDENTITY.md/SOUL.md exist for default bots
     for (const bot of seeded.bots) {
       const wsDir = resolveBotWorkspaceDir(bot.id);
       const readme = path.join(wsDir, "WORKSPACE.md");
@@ -911,6 +1436,7 @@ export function loadBotsStore(): BotsStoreData {
           "utf8"
         );
       }
+      syncBotIdentityFiles(bot);
     }
     return seeded;
   }
@@ -934,8 +1460,55 @@ export function loadBotsStore(): BotsStoreData {
         );
       }
     }
+    const hydratedBots: BotProfile[] = botsWithManager.map((b) => {
+      const defaultIdentity = buildDefaultBotIdentity(b);
+      const identity = sanitizeBotIdentity(b.identity, defaultIdentity);
+      const status: BotStatus = b.status === "paused" ? "paused" : "active";
+      const temperature =
+        typeof b.temperature === "number" && Number.isFinite(b.temperature)
+          ? Math.min(1, Math.max(0, Number(b.temperature.toFixed(2))))
+          : 0.35;
+      const maxRunsPerHour =
+        typeof b.maxRunsPerHour === "number" && Number.isFinite(b.maxRunsPerHour)
+          ? Math.min(500, Math.max(0, Math.round(b.maxRunsPerHour)))
+          : 60;
+      const timeoutSeconds =
+        typeof b.timeoutSeconds === "number" && Number.isFinite(b.timeoutSeconds)
+          ? Math.min(180, Math.max(5, Math.round(b.timeoutSeconds)))
+          : 45;
+      const maxOutputChars =
+        typeof b.maxOutputChars === "number" && Number.isFinite(b.maxOutputChars)
+          ? Math.min(16_000, Math.max(500, Math.round(b.maxOutputChars)))
+          : 8_000;
+      const evalCases = Array.isArray(b.evalCases)
+        ? sanitizeEvalCases(b.evalCases)
+        : (SEEDED_EVALS[b.id] || []).map((e) => ({ ...e }));
+      const recentRuns: BotRunTrace[] = Array.isArray(b.recentRuns)
+        ? b.recentRuns.slice(0, 20)
+        : [];
+      return {
+        ...b,
+        status,
+        identity,
+        fallbackModel:
+          typeof b.fallbackModel === "string" && b.fallbackModel.trim()
+            ? b.fallbackModel.trim().slice(0, 120)
+            : undefined,
+        temperature,
+        maxRunsPerHour,
+        timeoutSeconds,
+        maxOutputChars,
+        evalCases,
+        recentRuns,
+        enabledTools: Array.isArray(b.enabledTools)
+          ? Array.from(
+              new Set(b.enabledTools.map((id) => String(id || "").trim()).filter(Boolean))
+            ).slice(0, 64)
+          : undefined,
+      };
+    });
     return {
-      bots: botsWithManager,
+      bots: hydratedBots,
       approvals: Array.isArray(raw.approvals) ? raw.approvals : [],
       approvalPolicy: raw.approvalPolicy
         ? {
@@ -958,6 +1531,11 @@ export function loadBotsStore(): BotsStoreData {
             ...t,
             status: t.status === "running" ? "idle" : "idle",
             members: Array.isArray(t.members) ? t.members : [],
+            allowedTools: Array.isArray(t.allowedTools)
+              ? Array.from(
+                  new Set(t.allowedTools.map((id) => String(id || "").trim()).filter(Boolean))
+                ).slice(0, 64)
+              : undefined,
             runHistory: Array.isArray(t.runHistory) ? t.runHistory.slice(0, 10) : [],
             runCount: Number(t.runCount || 0),
           }))

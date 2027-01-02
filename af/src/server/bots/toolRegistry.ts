@@ -62,9 +62,44 @@ export function registerBotTool(def: {
   });
 }
 
-export function listRegisteredTools(platform?: BotPlatform): BotToolMeta[] {
+export function sanitizeToolIdList(raw: unknown, maxItems = 64): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const item of raw) {
+    const id = String(item || "").trim();
+    if (!id || seen.has(id) || !TOOL_REGISTRY.has(id)) continue;
+    seen.add(id);
+    clean.push(id);
+    if (clean.length >= maxItems) break;
+  }
+  return clean;
+}
+
+export function computeEffectiveToolIds(
+  botAllowed?: string[],
+  teamAllowed?: string[]
+): string[] | undefined {
+  const hasBot = Array.isArray(botAllowed);
+  const hasTeam = Array.isArray(teamAllowed);
+  if (!hasBot && !hasTeam) return undefined;
+  if (hasBot && !hasTeam) return botAllowed;
+  if (!hasBot && hasTeam) return teamAllowed;
+  const teamSet = new Set(teamAllowed);
+  return botAllowed.filter((id) => teamSet.has(id));
+}
+
+export function listRegisteredTools(
+  platform?: BotPlatform,
+  allowedToolIds?: string[]
+): BotToolMeta[] {
   const all = Array.from(TOOL_REGISTRY.values());
-  const filtered = platform ? all.filter((t) => t.platforms.includes(platform)) : all;
+  const allowSet = Array.isArray(allowedToolIds) ? new Set(allowedToolIds) : null;
+  const filtered = all.filter((t) => {
+    if (platform && !t.platforms.includes(platform)) return false;
+    if (allowSet && !allowSet.has(t.id)) return false;
+    return true;
+  });
   return filtered.map(({ execute: _exec, ...meta }) => meta);
 }
 
@@ -72,9 +107,12 @@ export function getRegisteredTool(toolId: string): RegisteredBotTool | null {
   return TOOL_REGISTRY.get(String(toolId || "").trim()) || null;
 }
 
-export function buildToolPromptSchema(platform: BotPlatform): string {
-  const tools = listRegisteredTools(platform);
-  if (tools.length === 0) return "No tools available on this platform.";
+export function buildToolPromptSchema(
+  platform: BotPlatform,
+  allowedToolIds?: string[]
+): string {
+  const tools = listRegisteredTools(platform, allowedToolIds);
+  if (tools.length === 0) return "No tools assigned for this bot/team on this platform.";
   return tools
     .map((t) => {
       const params = Object.entries(t.parameters)
